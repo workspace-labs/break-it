@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New README hero picture (media/break-it-hero-v2.jpg): your project stays safe under a
+  glass dome while only the throwaway copy gets hit. No change to the skill itself.
+
 ## [0.7.0] - 2026-11-14
 
 - Fix round 1: retain a hidden JSON bearer per exact origin with --keep-field;

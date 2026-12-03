@@ -1,6 +1,6 @@
 # Break-it · 0.7.0
 
-![break-it: find the hole a hacker would find, first](media/break-it-hero.png)
+![break-it: find the hole a hacker would find, first](media/break-it-hero-v2.jpg)
 
 Before release, let the **reviewer** try to break your own app on a throwaway
 local copy. Break-it helps find bad-input failures and cases where one user can
