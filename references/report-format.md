@@ -89,6 +89,14 @@ cut headers are inconclusive; skip missing routes with a reason. Secure needs
 production-code evidence, never a localhost HTTP inference; timing is outside G07.
 The before/after correct-login control is blocked when it works.
 
+Use H01 (backend stopped), H02 (backend hung), H03 (database unavailable),
+H04 (stale data after a write), H05 (container restart and persistence),
+H06 (called route missing), and H07 (production backend URL or origin policy).
+For failure tries, describe the control, exact phase, and observed recovery.
+A deadline by itself belongs under inconclusive, with the missing evidence.
+Use C06 for a secret present in browser-bound files or assets and C07 for weak
+settings or hardcoded fallbacks. Keep credential evidence masked.
+
 Login values have a stricter rule than general secrets: no characters at all,
 only name, length, flags and patterns. Never save a bearer, cookie or sampled
 value in findings, including skipped or inconclusive text or project labels. The

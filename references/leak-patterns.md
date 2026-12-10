@@ -5,6 +5,8 @@
 - [Pattern list](#pattern-list)
 - [Generic assignment rule](#generic-assignment-rule)
 - [Indented YAML blocks](#indented-yaml-blocks)
+- [Browser-bound output](#browser-bound-output)
+- [Weak or default values](#weak-or-default-values)
 - [Output and limits](#output-and-limits)
 
 `scan`, `mask`, and the report guard share a small built-in list. No lists are
@@ -224,6 +226,64 @@ unit, consistently with one space; mixed tabs/spaces may end a block early.
 The existing 1 MiB window and 4 KiB overlap limits also apply: indentation
 context is not carried beyond retained overlap, so coverage across a window is
 bounded rather than a complete YAML parse.
+
+## Browser-bound output
+
+`scan` adds `Sent to the browser (C06):` after the existing hits when it has
+browser evidence. It repeats confirmed hits under a `dist/`, `build/`, `out/`,
+`.next/static/`, `public/`, `static/` or `www/` folder at any depth in the copy.
+It also lists sensitive scalar assignments using the case-sensitive prefixes
+`VITE_`, `NEXT_PUBLIC_`, `REACT_APP_`, `EXPO_PUBLIC_`, `NUXT_PUBLIC_`,
+`PUBLIC_` and `GATSBY_`. The generic sensitive-name tokenizer checks the name
+and the output ends with `(public prefix)`. Review whether the folder or
+setting is actually shipped. A key intentionally made public by its provider
+can be appropriate in browser output.
+
+`served` applies the shared leak detector to up to 30 same-origin script or
+module-preload files directly linked from the supplied localhost page, with
+a 10 MiB limit per response. Each hit contains the path, line, pattern and
+masked value. Sensitive public-prefix assignments also appear by name under
+`Check by eye`. The output excludes response bodies, URL query strings and
+fragments. Script imports, redirects and links to other origins are outside
+this coverage. An optional login jar must belong to this run.
+
+## Weak or default values
+
+`scan` adds `Weak or default values (C07):` when it finds a sensitive name
+assigned a weak scalar value. It inspects `.env`, `.env.*`, YAML, JSON, TOML,
+INI and properties files, and code. Code extensions are `.js`, `.jsx`, `.ts`,
+`.tsx`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.py`, `.rb`, `.go`, `.java`, `.cs`,
+`.php`, `.rs`, `.swift`, `.kt`, `.kts`, `.scala`, `.c`, `.cpp`, `.h`, `.hpp`,
+`.sh`, `.bash`, `.zsh`, `.ps1`, `.lua`, `.dart`, `.vue` and `.svelte`.
+The code matcher checks quoted scalars and digit-only assignments. It
+additionally recognizes literal fallbacks in
+`process.env.NAME || 'value'`, `process.env.NAME ?? 'value'`,
+`os.environ.get('NAME', 'value')` and `os.getenv('NAME', 'value')`.
+The fixed reasons appear in this order:
+
+- **common default** for an exact, case-insensitive match in this list:
+  `password`, `password1`, `password123`, `passw0rd`, `admin`, `admin123`,
+  `administrator`, `root`, `toor`, `changeme`, `change_me`, `changeit`,
+  `secret`, `secret123`, `mysecret`, `supersecret`, `default`, `test`,
+  `test123`, `testing`, `123456`, `12345678`, `123456789`, `qwerty`,
+  `letmein`, `welcome`, `guest`, `pass`, `demo`, `postgres`, `mysql`,
+  `user`, `example`.
+- **shorter than 12 characters**.
+- **letters only** for an all-letter value under 20 characters.
+- **one repeated character** for at least two copies of the same character.
+- **simple sequence** for a whole ascending or descending sequence of four
+  or more ASCII letters or digits, such as `abcd` or `1234`.
+- **fallback in code** for every recognized nonempty, non-placeholder literal
+  fallback, including a strong-looking value.
+
+Empty values, `${VAR}` and `$VAR` references, `your-…-here` forms and values
+made only of `x` are skipped. File names that contain `example` or `sample`,
+or end in `.example`, `.sample`, `.template` or `.dist`, are skipped for C07.
+This uses the file name, independent of its parent folder.
+Each C07 value uses `•••• (N chars)` regardless of its length. The C06 section
+uses length-only masks for values also found by C07 in the same file. The
+original leak hits retain their original masks and the legacy summary line.
+The C06 and C07 sections do not change the history mask or report guard.
 
 ## Output and limits
 

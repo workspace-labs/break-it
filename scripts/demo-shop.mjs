@@ -489,8 +489,12 @@ async function round(source, number, workspace, runFolders) {
   let reported = false;
   try {
     const before = cli('scan', runId);
-    const configHit = /^(config\.mjs:[1-9]\d*)  (.+)$/m.exec(before);
-    if (before !== 'No secrets found' && (!configHit || before.split('\n').length !== 1)) {
+    // The original single-process example measures the configuration finding.
+    // The served and stock-store examples are covered by their own fixtures.
+    const originalScan = before.split(/\n(?:Sent to the browser \(C06\)|Weak or default values \(C07\)):/, 1)[0]
+      .split('\n').filter(line => !line.startsWith('public/app.js:'));
+    const configHit = /^(config\.mjs:[1-9]\d*)  (.+)$/.exec(originalScan[0] ?? '');
+    if (originalScan.length && originalScan[0] !== 'No secrets found' && (!configHit || originalScan.length !== 1)) {
       throw new Error('Unexpected file-scan result in synthetic shop');
     }
     if (before.includes('.env.example:')) throw new Error('Placeholder safe control was flagged');

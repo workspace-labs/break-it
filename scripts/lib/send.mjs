@@ -12,6 +12,7 @@ export { parseSetCookie, formatSetCookie } from './cookies.mjs';
 
 const bodyLimit = 64 * 1024;
 const outputLimit = 2 * 1024;
+const assetLimit = 10 * 1024 * 1024;
 
 // Only bearer values belong in this display scope. A short unrelated cookie
 // value must not rewrite ordinary flag names or values such as SameSite=Lax.
@@ -110,8 +111,11 @@ function validateJarOptions({ jar, hold, keepField, readOnlyJar }) {
 }
 
 export async function sendRequest(method, input, options = {}) {
-  const { json, token, signal, jar, forge, hold, keepField, readOnlyJar = false } = options;
+  const { json, token, signal, jar, forge, hold, keepField, readOnlyJar = false, deadline, headersOnly } = options;
   validateJarOptions(options);
+  if (deadline !== undefined && (!Number.isInteger(deadline) || deadline < 1000 || deadline > 30000)) {
+    throw new Error('Refused: internal request deadline must be from 1000 to 30000 milliseconds.');
+  }
   if (forge && keepField !== undefined) throw new Error('Refused: --forge cannot be combined with --keep-field.');
   const { url, headers: loginHeaders, stored, cookies } = await resolveLogin(method, input, { json, token, jar, forge });
   const headers = { Host: url.host, ...loginHeaders };
@@ -119,7 +123,8 @@ export async function sendRequest(method, input, options = {}) {
     headers['Content-Type'] = 'application/json';
     headers['Content-Length'] = Buffer.byteLength(json);
   }
-  const response = await requestOnce(method, url, { headers, json, signal, captureLogin: keepField !== undefined });
+  const response = await requestOnce(method, url, { headers, json, signal, deadline,
+    customDeadline: deadline !== undefined, captureLogin: keepField !== undefined, headersOnly });
   const received = response.headers['set-cookie'] ?? [];
   for (const raw of received) {
     const cookie = parseSetCookie(raw);
@@ -161,9 +166,19 @@ export async function sendRequest(method, input, options = {}) {
   return { ...response, ...(forge ? { forged: forge } : {}), ...(hold ? { held: true } : {}), ...(kept ? { kept } : {}) };
 }
 
+// Only the served scanner receives these bytes. They never reach send's output,
+// redirect handling, or a writable login jar.
+export async function readServedAsset(input, { jar } = {}) {
+  const { url, headers } = await resolveLogin('GET', input, { jar });
+  return requestOnce('GET', url, { headers: { Host: url.host, ...headers }, captureAsset: true });
+}
+
 // Both JSON and file requests use this single transport. No DNS, proxy,
 // redirect or retry path is available to either caller.
-function requestOnce(method, url, { headers, json, source, signal, deadline = 5000, captureLogin = false }) {
+function requestOnce(method, url, {
+  headers, json, source, signal, deadline = 5000, customDeadline = false, captureLogin = false, captureAsset = false,
+  headersOnly = false,
+}) {
   // Pin localhost to a literal loopback address; never consult DNS or proxies.
   const hostname = url.hostname === '[::1]' ? '::1' : '127.0.0.1';
   const transport = url.protocol === 'https:' ? https : http;
@@ -173,8 +188,9 @@ function requestOnce(method, url, { headers, json, source, signal, deadline = 50
     let sentBytes = 0;
     const countSent = chunk => { sentBytes += chunk.length; };
     const timer = setTimeout(() => {
-      finish(new Error(deadline === 5000 ? 'Refused: request exceeded five seconds.' :
-        'Refused: big upload exceeded thirty seconds.'));
+      const message = customDeadline ? `Refused: request exceeded ${deadline / 1000} seconds.` :
+        deadline === 5000 ? 'Refused: request exceeded five seconds.' : 'Refused: big upload exceeded thirty seconds.';
+      finish(Object.assign(new Error(message), { code: 'BREAK_IT_DEADLINE' }));
     }, deadline);
     const finish = (error, result) => {
       if (settled) return;
@@ -204,8 +220,11 @@ function requestOnce(method, url, { headers, json, source, signal, deadline = 50
         source?.destroy();
         const chunks = [];
         let size = 0;
-        const captureLimit = captureLogin ? bodyLimit : outputLimit;
+        const captureLimit = captureAsset ? assetLimit : captureLogin ? bodyLimit : outputLimit;
         const result = cut => {
+          if (captureAsset) {
+            return { status: res.statusCode, size, cut, ...(cut ? {} : { bytes: Buffer.concat(chunks, size) }) };
+          }
           const captured = Buffer.concat(chunks);
           const display = boundedText(captured);
           return { status: res.statusCode, body: display.body, cut: cut || display.cut,
@@ -214,6 +233,11 @@ function requestOnce(method, url, { headers, json, source, signal, deadline = 50
             headers: Object.fromEntries(['content-type', 'content-disposition', 'content-security-policy', 'set-cookie']
               .filter(key => res.headers[key] !== undefined).map(key => [key, res.headers[key]])) };
         };
+        if (headersOnly) {
+          finish(null, result(false));
+          res.destroy();
+          return;
+        }
         res.on('data', chunk => {
           if (settled) return;
           const remaining = captureLimit - size;

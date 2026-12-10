@@ -11,10 +11,11 @@ import { makeFile } from '../scripts/lib/files.mjs';
 import { copyProject } from '../scripts/lib/copy.mjs';
 import { runPath } from '../scripts/lib/runs.mjs';
 import { cleanupRun } from '../scripts/lib/cleanup.mjs';
+import { regularFiles } from './helpers.mjs';
 
 test('shop source gives away no hole, try id or demo answer', async () => {
-  for (const file of await readdir(examplePath)) {
-    const source = await readFile(path.join(examplePath, file), 'utf8');
+  for await (const file of regularFiles(examplePath)) {
+    const source = await readFile(file, 'utf8');
     assert.doesNotMatch(source, /PLANTED|HOLE|[ABCDEFG]0|demo/i, file);
   }
 });

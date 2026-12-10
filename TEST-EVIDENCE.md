@@ -7,6 +7,41 @@ records its own verification separately; Claude has not reviewed that patch yet.
 The 0.4.0 section also records this merge; its independent review is pending.
 All runs were on macOS. **Windows has not been tested yet.**
 
+## 0.8.0 work in progress — 2026-12-11
+
+- Baseline `29aafbe` passed 484 selected defensive tests on each of Node
+  18.20.8, 20.20.2 and 22.23.1. The brief reports 654 baseline tests. The
+  complete suite includes active vulnerability reproduction and was outside
+  this verification run.
+- The partial candidate passed 527 tests on each installed Node version.
+  Node 18 took 43.89 seconds, Node 20 took 43.70 seconds, and Node 22 took
+  42.03 seconds. Four additional shop source checks passed per version.
+- The two shop resilience fixtures covered H01–H04, H06, C06 and C07. The
+  initial copy showed the seven planted conditions. The repaired copy
+  passed those checks. Both copies were cleaned up. Together they took
+  35.75 seconds on Node 20. The example has no Docker setup. The existing
+  A–G demo and its report were outside this run.
+- The readiness timeout completed in 32.17 seconds including launch and
+  list. The command reported its 30-second readiness limit, and the part
+  stayed registered and running until cleanup.
+- An early Node 18 run caught a status-file read racing an atomic replace.
+  A new test forced that timing, failed on the earlier implementation and
+  passed after the fix. Its hard-link control still refused a shared file.
+- Docker 29.8.1 with Compose v5.5.1 parsed a benign fixture using
+  `config --format json --no-env-resolution`. It resolved its bind and
+  environment files inside the copy and returned normalized service, port,
+  volume and network records. The Docker daemon was unavailable. The
+  lifecycle tests used a PATH stub. Windows execution remains unverified.
+- H07 uses checks of the production address and origin policy in source.
+  The active credentialed-origin probe and the 0.8.0 version stamp remain
+  open. Independent review is pending.
+
+Selected regression command:
+
+```sh
+node --test --test-concurrency=4 tests/leak*.test.mjs tests/{files,files-docs,links,receipts,receipt-directory,report,safety,send,walls,parts-process,parts-compose,parts-shop,fail,served}.test.mjs
+```
+
 ## In one table
 
 | Version | Rounds | Builder commits | Tests at the end | Reviewer verdicts |

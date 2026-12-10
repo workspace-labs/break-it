@@ -7,6 +7,8 @@
 - [C03: Replies that say too much](#c03-replies-that-say-too-much)
 - [C04: Errors that say too much](#c04-errors-that-say-too-much)
 - [C05: Logs that keep private data](#c05-logs-that-keep-private-data)
+- [C06: Secrets sent to the browser](#c06-secrets-sent-to-the-browser)
+- [C07: Weak or default values](#c07-weak-or-default-values)
 - [Safe control](#safe-control)
 
 Use only on the owner's throwaway copy, with invented local accounts and data.
@@ -16,7 +18,8 @@ enough to report; the pattern scanner cannot prove validity. Read
 
 A whole secret value is never printed, saved, or put in findings. Mask with the
 first 3 characters + `…` + last 4, then ` (N chars)`. For 8 characters or fewer,
-use `•••• (N chars)`. Never include whole source lines, response values or raw
+use `•••• (N chars)`. Always use that length-only mask for C07. Never include
+whole source lines, response values or raw
 history as evidence. Name the field, masked value, location and observed effect.
 
 ## C01: Secrets in files
@@ -92,6 +95,44 @@ history as evidence. Name the field, masked value, location and observed effect.
   the log retains other unnecessary personal data. Never collect a whole value.
 - **Severity:** CRITICAL for passwords/tokens; SMALL for other personal data.
   Use the actual relative log file and line, with masked evidence.
+
+## C06: Secrets sent to the browser
+
+- **Send:** Review the `Sent to the browser (C06):` section from `scan`. Check
+  which folders actually ship. To review a page and its directly referenced
+  local scripts, use the same run's loopback URL:
+
+  ```text
+  node scripts/break-it.mjs served <run-id> http://127.0.0.1:<port>/
+  ```
+
+  For a page that needs a disposable login, `--jar <run-id>` can reuse this
+  run's jar. The command reads up to 30 direct same-origin scripts and module
+  preloads, up to 10 MiB per file. It shows masked pattern hits and a separate
+  list of sensitive public-prefix names to check by eye. It never shows the
+  source bodies. Public prefixes alone call for review. Check the field name,
+  where it is used, and the provider's documentation. Publishable and anonymous
+  keys intended for browser use, such as Stripe `pk_` keys, are a safe control.
+- **BLOCKED:** The inspected files and served assets contain no secret meant
+  to stay on the server. Record coverage limits, including unloaded assets and
+  script imports.
+- **HOLE:** A secret key, token or credential is in browser-bound output. Cite
+  the masked hit and the copy's path or the served path and line.
+- **Severity:** CRITICAL for a secret sent to the browser.
+
+## C07: Weak or default values
+
+- **Send:** Read the `Weak or default values (C07):` section from `scan`.
+  Cross-check the file and field to see where the value takes effect. The
+  length-only mask and fixed reason are sufficient evidence.
+- **BLOCKED:** The inspected configuration requires a strong environment
+  value and has no weak stored value or code fallback. Template files are a
+  safe control for this check.
+- **HOLE:** A sensitive setting uses a weak or default value, or code can fall
+  back to a literal credential. Advise requiring a strong value from the
+  environment and refusing startup when it is missing.
+- **Severity:** CRITICAL for a code fallback, `.env.production`, `.env.prod`,
+  or Compose `environment`. SMALL for a local `.env`.
 
 ## Safe control
 

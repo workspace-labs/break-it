@@ -1,6 +1,6 @@
 ---
 name: break-it
-description: "Use when an independent reviewer asks to break, attack, or stress-test their own project before release, on a throwaway localhost copy. Tests bad input, access control, bad file uploads, resilience under bounded load, bad network connections, login and sessions, and leaks: secrets in files/history, over-sharing replies, error details and logs. Reports holes. Never for the builder testing their own delivery, live sites, other people's systems, code fixes or performance benchmarking."
+description: "Use when an independent reviewer asks to break, attack, or stress-test their own project before release, on a throwaway localhost copy. Tests bad input, access control, bad file uploads, resilience under bounded load, bad network connections, login and sessions, backend, database and Docker failures, stale data, keys sent to the browser, weak settings, and leaks in files, history, replies and logs. Reports holes. Never for the builder testing their own delivery, live sites, other people's systems, code fixes or performance benchmarking."
 ---
 
 # Break-it 0.7.0
@@ -46,7 +46,8 @@ the app's working folder separately. Do not install tools or dependencies.
    [load: many users at once](references/attacks-load.md),
    [bad files: uploads](references/attacks-files.md), and
    [bad network connections](references/attacks-network.md), and
-   [login and sessions](references/attacks-login.md). Pick applicable tries;
+   [login and sessions](references/attacks-login.md), and
+   [when a part fails](references/attacks-parts.md). Pick applicable tries;
    record each inapplicable or unrun try in the optional findings JSON `skipped`
    list, for example `{"id":"A07","reason":"No create or update route to submit twice"}`.
    Record each attempted try that needs more evidence in the optional
@@ -68,6 +69,15 @@ the app's working folder separately. Do not install tools or dependencies.
    Use its documented offline test launch. Every request must target that copy's
    localhost port; do not follow redirects or contact other services. Keep the
    process handle so you stop only the app you started.
+   For Family H, start parts through the run so their identities can be verified.
+   Use an offline launch and set `--ready` to the copy's localhost origin.
+   For Compose, use a file inside the copy and images already on the local engine.
+
+   ```text
+   node scripts/break-it.mjs part <run-id> start backend --dir . --ready http://127.0.0.1:4000/health -- node server.mjs
+   node scripts/break-it.mjs part <run-id> compose --file compose.yaml
+   node scripts/break-it.mjs served <run-id> http://127.0.0.1:4000/
+   ```
    Use `send` for ordinary per-request tries and control requests:
 
    ```text
@@ -251,7 +261,16 @@ the app's working folder separately. Do not install tools or dependencies.
    F01–F04 or F05-<kind>, with fixed shape, bounds, probes and observed outcome;
    use the same real file:line contract and keep a shared F02/F04 cause clear.
    A failed health probe alone does not establish its cause; disclose inconclusive cases honestly.
-6. After the tries, run `node scripts/break-it.mjs scan <run-id>` again for C05:
+6. Run Family H after Family G. Check all parts with `part list` and verify a
+   normal request before and after. Run any Compose try (H05) last. With a
+   browser-only frontend, inspect the copied call sites for status checks,
+   errors and timeouts and report what was “found by reading.”
+
+   ```text
+   node scripts/break-it.mjs fail <run-id> backend stop --probe http://127.0.0.1:4000/health
+   ```
+
+7. After the tries, run `node scripts/break-it.mjs scan <run-id>` again for C05:
    inspect only logs the app wrote inside the copy, looking for invented passwords
    or tokens sent during this run. Compare before/after masked hits and locations;
    do not treat pre-existing configuration hits as evidence that a request was logged.
@@ -259,7 +278,12 @@ the app's working folder separately. Do not install tools or dependencies.
 
 ## Part 3: Check the seal
 
-1. Stop the app you started and confirm it exited. Never stop someone else's app.
+1. Stop parts started through this run and confirm they exited. Stop any
+   manually started app using its own process handle.
+
+   ```text
+   node scripts/break-it.mjs part <run-id> stop all
+   ```
 2. Run the seal before every report:
 
    ```text

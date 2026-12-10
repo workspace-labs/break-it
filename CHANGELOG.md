@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+- Add run-owned process and local Compose lifecycle checks, bounded failure
+  probes, and masked evidence for browser-exposed credentials and weak settings.
+- Review production frontend addresses and origin policy in source. Exercise
+  the shop's ordinary routes and dependency failures in separate local fixtures.
 - New README hero picture (media/break-it-hero-v2.jpg): your project stays safe under a
-  glass dome while only the throwaway copy gets hit. No change to the skill itself.
+  glass dome while only the throwaway copy gets hit.
 
 ## [0.7.0] - 2026-11-14
 

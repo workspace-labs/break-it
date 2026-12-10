@@ -19,18 +19,23 @@ export async function cleanupRun(id) {
     await deleteReceipt(id);
     return { discarded: true };
   }
-  let data;
-  let failure;
-  try {
-    ({ data } = await readSeal(id));
-    await verifySeal(data);
-    const loginShapes = await readLoginShapes(id);
-    if (loginShapes) data.loginShapes = loginShapes;
-  } catch (error) { failure = error; }
-  await removeRun(id);
-  if (failure) {
-    failure.message += '\nCopy deleted. No report receipt: the seal did not pass.';
-    throw failure;
-  }
-  return { file: await saveReceipt(id, { ...data, cleaned: true }) };
+  const { withParts } = await import('./parts.mjs');
+  const { stopParts } = await import('./part-control.mjs');
+  return withParts(id, async context => {
+    await stopParts(context);
+    let data;
+    let failure;
+    try {
+      ({ data } = await readSeal(id));
+      await verifySeal(data);
+      const loginShapes = await readLoginShapes(id);
+      if (loginShapes) data.loginShapes = loginShapes;
+    } catch (error) { failure = error; }
+    await removeRun(id);
+    if (failure) {
+      failure.message += '\nCopy deleted. No report receipt: the seal did not pass.';
+      throw failure;
+    }
+    return { file: await saveReceipt(id, { ...data, cleaned: true }) };
+  }, { cleanup: true });
 }

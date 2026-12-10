@@ -14,7 +14,7 @@ test('W7 skill and references contain no banned command words or shell shortcuts
     const commands = text.split('\n').filter(line => /^\s*(?:node|npm|npx|python|bash|sh|git|cd)\s/.test(line));
     for (const command of commands) {
       if (command.trim() === 'git -C "<copy>" log -p --all --no-color | node scripts/break-it.mjs mask') continue;
-      assert.match(command.trim(), /^node scripts\/break-it\.mjs (?:check|copy|seal|cleanup|report|send|scan|mask|load|make|upload|net|sessions)\b/, file);
+      assert.match(command.trim(), /^node scripts\/break-it\.mjs (?:check|copy|seal|cleanup|report|send|scan|mask|load|make|upload|net|sessions|part|fail|served)\b/, file);
     }
   }
 });
@@ -27,17 +27,20 @@ test('W2 and W4 reviewer instructions prohibit real startup, repairs and gate mo
   assert.match(skill, /Only the independent reviewer/);
 });
 test('W6 only send owns network primitives, demo pins literal loopback through send', async () => {
+  const networkImport = /(?:\bfrom\s*|\b(?:import|require)\s*(?:\(\s*)?)['"](?:node:)?(?:https?|http2|net|tls|dgram|dns)(?:\/promises)?['"]|\bfetch\s*\(/;
   for (const file of ['scripts/break-it.mjs', ...(await readdir(path.join(root, 'scripts/lib')))
     .filter(f => f !== 'send.mjs').map(f => `scripts/lib/${f}`)]) {
     const source = await readFile(path.join(root, file), 'utf8');
-    assert.doesNotMatch(source, /from ['"](?:node:)?(?:https?|net|tls|dgram|dns|child_process)['"]|\bfetch\s*\(/, file);
+    assert.doesNotMatch(source, networkImport, file);
+    if (file === 'scripts/lib/parts.mjs') assert.doesNotMatch(source, /\bshell\s*:\s*true\b/, file);
+    else assert.doesNotMatch(source, /['"](?:node:)?child_process['"]/, file);
   }
   const demo = await readFile(path.join(root, 'scripts/demo-shop.mjs'), 'utf8');
   assert.match(demo, /http:\/\/127\.0\.0\.1:\$\{port\}\$\{route\}/);
   assert.match(demo, /sendRequest\(/);
   const sender = await readFile(path.join(root, 'scripts/lib/send.mjs'), 'utf8');
   assert.match(sender, /checkUrl\(input\)/);
-  assert.doesNotMatch(sender, /from ['"](?:node:)?(?:tls|dgram|dns|child_process)['"]|\bfetch\s*\(/);
+  assert.doesNotMatch(sender, /['"](?:node:)?(?:tls|dgram|dns|child_process)(?:\/promises)?['"]|\bfetch\s*\(/);
   const skill = await readFile(path.join(root, 'SKILL.md'), 'utf8');
   assert.match(skill, /do not follow redirects or contact other services/);
   assert.match(skill, /If local-only operation cannot be established, stop/);

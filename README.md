@@ -22,6 +22,12 @@ login keys are refused, keys follow a guessable pattern, logins have a lifetime,
 a password change ends other logins, cookies have protective settings, and login
 errors reveal which users exist. Only made-up local users are used; login values
 stay hidden. Cookie jars are kept inside the disposable run and removed with it.
+The unreleased checks also cover what happens when the app loses its backend,
+test database or a Docker container, reads stale data or calls a missing route.
+Break-it can stop and restore parts it started on the copy. Local Docker images
+must already exist. Windows process control is unavailable. Break-it reads
+browser call sites and direct assets without opening a browser. It also flags
+keys in browser-bound code and weak or default passwords in settings.
 The builder fixes the holes; Break-it never fixes them.
 
 For Claude Code, Codex and other agents that read Agent Skills. Requires Node
@@ -95,6 +101,10 @@ node scripts/break-it.mjs upload RUN_ID POST http://localhost:4000/upload --file
 node scripts/break-it.mjs net RUN_ID cut POST http://localhost:4000/upload --probe http://localhost:4000/health --file medium.png --jar RUN_ID
 node scripts/break-it.mjs net RUN_ID slow GET http://localhost:4000/health --probe http://localhost:4000/health --seconds 2
 node scripts/break-it.mjs scan RUN_ID
+node scripts/break-it.mjs part RUN_ID start backend --dir . --ready http://127.0.0.1:4000/health -- node server.mjs
+node scripts/break-it.mjs fail RUN_ID backend stop --probe http://127.0.0.1:4000/health
+node scripts/break-it.mjs served RUN_ID http://127.0.0.1:4000/
+node scripts/break-it.mjs part RUN_ID stop all
 node scripts/break-it.mjs seal RUN_ID
 node scripts/break-it.mjs cleanup RUN_ID
 node scripts/break-it.mjs report RUN_ID "FINDINGS_FILE.json"

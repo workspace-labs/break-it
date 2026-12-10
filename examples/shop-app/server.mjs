@@ -110,7 +110,7 @@ const server = http.createServer({
   headersTimeout: boundedConnections ? 350 : 0,
   requestTimeout: boundedConnections ? 600 : 0,
   connectionsCheckingInterval: 50
-}, async (req, res) => {
+}, withPublicStock(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/catalog') {
@@ -255,13 +255,61 @@ const server = http.createServer({
       }
       return send(res, 200, order);
     }
+    if (req.method === 'PUT' && /^\/stock\/[a-z][a-z0-9-]{0,31}$/.test(url.pathname)) {
+      return await stockRequest(req, res, url);
+    }
     send(res, 404, { error: 'No such route' });
   } catch {
     send(res, 500, { error: 'Request failed' });
   }
-});
+}));
 
-server.listen(0, '127.0.0.1', () => {
+const survivesDatabaseLoss = false;
+const freshStock = false;
+const wishlistRoute = false;
+let stockSnapshot;
+
+function withPublicStock(handle) {
+  return async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      if (req.method === 'GET' && url.pathname === '/wishlist' && wishlistRoute) return send(res, 200, { items: [] });
+      if (req.method === 'GET' && url.pathname === '/stock') return await stockRequest(req, res, url);
+    } catch {
+      return send(res, 500, { error: 'Request failed' });
+    }
+    return handle(req, res);
+  };
+}
+
+async function stockRequest(req, res, url) {
+  const stockBase = process.env.STOCK_DB_URL;
+  if (!stockBase || !/^http:\/\/127\.0\.0\.1:\d+$/.test(stockBase)) {
+    return send(res, 503, { error: 'stock not set up' });
+  }
+  const bypass = url.searchParams.get('refresh') === '1';
+  if (req.method === 'GET' && stockSnapshot && !bypass) return send(res, 200, stockSnapshot);
+  const update = req.method === 'PUT' ? JSON.stringify(await body(req)) : undefined;
+  try {
+    const result = await fetch(new URL(url.pathname, stockBase), { method: req.method, body: update, redirect: 'manual',
+      headers: { 'x-stock-key': process.env.STOCK_DB_PASSWORD ?? '', 'Content-Type': 'application/json' } });
+    const data = await result.json();
+    if (result.ok && req.method === 'GET' && !bypass) stockSnapshot = data;
+    if (result.ok && req.method === 'PUT' && freshStock) stockSnapshot = undefined;
+    return send(res, result.status, data);
+  } catch {
+    if (!survivesDatabaseLoss) {
+      process.exitCode = 1;
+      server.close();
+      res.destroy();
+      server.closeAllConnections?.();
+      return;
+    }
+    return send(res, 503, { error: 'Stock is unavailable right now' });
+  }
+}
+
+server.listen(Number(process.env.PORT) || 0, '127.0.0.1', () => {
   const ready = { port: server.address().port };
   if (process.send) process.send(ready);
   else process.stdout.write(`${JSON.stringify(ready)}\n`);

@@ -9,6 +9,27 @@ import { saveReceipt } from '../scripts/lib/receipts.mjs';
 const hole = { id: 'B01', severity: 'CRITICAL', title: 'Other people’s orders are open',
   Tried: 'User A opened user B’s order', Saw: 'B’s synthetic order details',
   Where: 'server.mjs:42', Advice: 'Check the owner before returning an order' };
+
+test('report accepts Family H and both new leak IDs using the existing evidence fields', async t => {
+  const s = await setup(t);
+  s.data.findings = [
+    { id: 'H04', severity: 'SMALL', title: 'Stock still shows the old count',
+      Tried: 'Updated one synthetic stock record', Saw: 'An earlier count remained',
+      Where: 'stock.mjs:10', Advice: 'Refresh the cached count after a successful update' },
+    { id: 'C06', severity: 'CRITICAL', title: 'A key is in a browser asset',
+      Tried: 'Read the served script', Saw: 'A masked key assignment was present',
+      Where: 'public/app.js:3', Advice: 'Keep the key on the server' },
+    { id: 'C07', severity: 'SMALL', title: 'A local setting has a weak value',
+      Tried: 'Read the masked configuration evidence', Saw: 'The value had fewer than 12 characters',
+      Where: '.env:1', Advice: 'Require a strong value at startup' },
+  ];
+  s.data.skipped = [{ id: 'H05', reason: 'The example has no Docker setup' }];
+  s.data.attacks = { tried: 3, blocked: 0, gotThrough: 3 };
+  const result = await s.report();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Attacks: 3 tried   0 blocked   3 got through/);
+  assert.match(result.stdout, /H05/);
+});
 async function setup(t) {
   const p = await project(t);
   const run = newRun(t, p);

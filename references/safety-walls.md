@@ -13,6 +13,7 @@
 - [W9: Generated files only](#w9-generated-files-only)
 - [W10: Bounded bad connections](#w10-bounded-bad-connections)
 - [W11: Login values stay hidden](#w11-login-values-stay-hidden)
+- [W12: Only this run's own parts](#w12-only-this-runs-own-parts)
 
 These walls apply to every run, including a retest. The CLI handles file checks,
 copying, fingerprints, deletion, and report rendering. The reviewer remains
@@ -62,11 +63,15 @@ or skipped text. Do not work around it by changing the spelling or encoding.
 
 ## W5: No temporary run left behind
 
-Stop only the app you started, then use:
+Stop only the app you started. Use `part stop all` for run-managed processes
+and containers, then use:
 
 ```text
 node scripts/break-it.mjs cleanup <run-id>
 ```
+
+Cleanup checks and stops every recorded part before deleting the run. A part
+that cannot be verified or stopped keeps its run and records for recovery.
 
 It may delete only its own run folder after proving the resolved path is inside
 the OS temp directory's `break-it` folder. It refuses outside paths and symlink
@@ -84,6 +89,13 @@ removed. No other run's files are deleted.
 Never improvise deletion.
 
 ## W6: Nothing leaves this computer
+
+The `send.mjs` transport also owns Family H probes and C06 asset reads.
+Failure probes use read-only login jars from the current run and a local origin
+declared at startup or verified in its published container ports. The
+`served` scanner fetches at most 30 same-origin assets, one at a time, with
+5-second deadlines and a 10 MiB cap per file. Redirects and script imports
+are outside its coverage.
 
 Use `send` for ordinary per-request tries and controls, and `upload` for Family E
 file requests, targeting only the copy's
@@ -124,7 +136,7 @@ responses as evidence.
 ## W7: Hook-friendly commands
 
 Use `node scripts/break-it.mjs` for check, copy, scan, mask, send, load, make,
-upload, net, sessions, seal, cleanup, and report. Use
+upload, net, sessions, part, fail, served, seal, cleanup, and report. Use
 Node's standard library for portable data handling. Do not use privileged shell
 commands, destructive shell shortcuts, downloaded installers, or Git history
 rewrites. The one plain-git exception reads history from the copy and pipes it
@@ -257,3 +269,26 @@ remain exact. Longer known values are masked before shorter ones, and cut JSON
 escape prefixes are hidden before display.
 Only four fixed forge kinds exist, with no JWT payload editing. W7's same
 `node scripts/break-it.mjs` entry handles sessions and the jar options.
+
+## W12: Only this run's own parts
+
+Break-it only stops, pauses, restarts or recreates a process or container it
+started in this run's copy. Register it through `part`. The process-control
+boundary is `parts.mjs`. It uses argument arrays without a shell. It refuses
+shell, privilege-elevation, file-deletion, signal and Docker commands as app
+launchers. Process directories and relative executables stay inside the copy.
+Registered process groups are supported on macOS and Linux. Start time and the
+run's launch identity are checked before each group signal.
+
+Compose requires a local engine and existing images. A run never pulls or
+builds images. It refuses external volumes or networks, named containers,
+host PID or network modes, privileged services, Docker socket mounts and
+host paths outside the copy. It verifies the engine, run and Compose project
+labels, and recorded container identity before acting. Use isolated data and
+disable outside integrations before starting any part.
+
+Run one fault at a time. `fail` requires a healthy before-probe and attempts
+restoration even when a probe fails or the operator interrupts it. A failed
+restoration exits 4 with the affected part. If the CLI is forcibly killed or
+the machine loses power, the record and lock can remain for recovery.
+Cleanup keeps the run on any ownership or stop failure.

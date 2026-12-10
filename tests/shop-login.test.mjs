@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, readdir } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { copyProject } from '../scripts/lib/copy.mjs';
 import { runPath } from '../scripts/lib/runs.mjs';
 import { cleanupRun } from '../scripts/lib/cleanup.mjs';
 import { sendRequest } from '../scripts/lib/send.mjs';
 import { startShop, stopShop, examplePath } from '../scripts/demo-shop.mjs';
+import { regularFiles } from './helpers.mjs';
 
 const switches = ['invalidateLogout', 'unpredictableSessions', 'expireSessions',
   'invalidateOtherSessions', 'protectedCookie', 'uniformLoginErrors'];
@@ -71,8 +72,8 @@ for (const repaired of [false, true]) {
 }
 
 test('shop server source keeps every Family G answer outside the app', async () => {
-  for (const name of await readdir(examplePath)) {
-    assert.doesNotMatch(await readFile(path.join(examplePath, name), 'utf8'), /PLANTED|HOLE|[ABCDEFG]0|demo/i);
+  for await (const file of regularFiles(examplePath)) {
+    assert.doesNotMatch(await readFile(file, 'utf8'), /PLANTED|HOLE|[ABCDEFG]0|demo/i);
   }
 });
 

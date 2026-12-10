@@ -1,5 +1,12 @@
 # Shop app answer key
 
+The separate resilience fixtures exercise lost backend and datastore
+connections, a backend pause, stale stock, and a missing wishlist route.
+They read browser assets and scan settings using synthetic values. The repaired
+fixture serves fresh stock, answers with an error during an outage and recovers
+after the dependency returns. H05 is outside the shop fixture because the
+example has no Docker setup. The existing demo report covers A–G.
+
 This key belongs to the synthetic teaching harness and its tests. It stays outside
 `shop-app/`, so copying that app does not reveal the expected findings. The
 harness locates each source line by its anchor rather than a fixed line number.

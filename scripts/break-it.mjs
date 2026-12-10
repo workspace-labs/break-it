@@ -50,6 +50,15 @@ async function main(args) {
   } else if (command === 'scan' && first && rest.length === 0) {
     const { scanRun } = await import('./lib/scan.mjs');
     console.log(await scanRun(first));
+  } else if (command === 'served' && first && rest.length >= 1) {
+    const { scanServed } = await import('./lib/served.mjs');
+    console.log(await scanServed(first, rest[0], rest.slice(1)));
+  } else if (command === 'part' && first && rest.length >= 1) {
+    const { runPart } = await import('./lib/part-control.mjs');
+    await runPart(first, rest);
+  } else if (command === 'fail' && first && rest.length >= 2) {
+    const { runFailure } = await import('./lib/fail.mjs');
+    await runFailure(first, rest[0], rest[1], rest.slice(2), printResponse);
   } else if (command === 'mask' && first === undefined) {
     const { maskInput } = await import('./lib/mask.mjs');
     const output = await maskInput(process.stdin);
@@ -101,7 +110,8 @@ async function main(args) {
   }
 }
 main(process.argv.slice(2)).catch(error => {
-  const message = error.message.startsWith('Refused:') || error.exitCode === 3 ? error.message : `Refused: ${error.message}`;
+  const message = error.message.startsWith('Refused:') || error.exitCode === 3 || error.exitCode === 4 ?
+    error.message : `Refused: ${error.message}`;
   // Seal alarms have intentional line breaks and already sanitize dynamic labels.
   // Other failures can contain raw filesystem paths or parser input excerpts.
   console.error(error.exitCode === 3 ? redactSecrets(maskLoginValues(message)) : safeLabel(maskLoginValues(message)));

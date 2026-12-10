@@ -29,7 +29,7 @@ function placeholder(value, quoted = true) {
     /^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+$/.test(text.slice(0, dottedEnd)));
 }
 
-function sensitiveName(name) {
+export function sensitiveName(name) {
   const words = name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[_\-.\s]+/);
   const singles = new Set(['password', 'passwords', 'passwd', 'passwds', 'pwd', 'pwds',
