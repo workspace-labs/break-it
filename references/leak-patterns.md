@@ -239,15 +239,21 @@ and the output ends with `(public prefix)`. Review whether the folder or
 setting is actually shipped. A key intentionally made public by its provider
 can be appropriate in browser output.
 
-`served` applies the shared leak detector to up to 30 same-origin script or
+`served` applies the shared leak detector to the page itself, including
+inline scripts, and to up to 30 distinct same-origin script or
 module-preload files directly linked from the supplied localhost page, with
 a 10 MiB limit per response. Each hit contains the path, line, pattern and
 masked value. Sensitive public-prefix assignments also appear by name under
 `Check by eye`. The output excludes response bodies, URL query strings and
 fragments. Script imports, redirects and links to other origins are outside
-this coverage. An optional login jar must belong to this run.
+this coverage. An optional login jar must belong to this run. The file and
+byte totals describe checked linked files. The final script counts also
+include inline scripts and skipped references. Any skip means incomplete coverage.
 
 ## Weak or default values
+
+A C07 value appears only as `•••• (N chars)`, including any matching C01
+line or C06 repetition. Other C01 masks stay unchanged.
 
 `scan` adds `Weak or default values (C07):` when it finds a sensitive name
 assigned a weak scalar value. It inspects `.env`, `.env.*`, YAML, JSON, TOML,

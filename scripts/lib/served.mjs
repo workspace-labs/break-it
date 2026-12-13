@@ -23,7 +23,7 @@ function attributes(input) {
   return values;
 }
 
-export function servedLinks(html, url) {
+export function servedLinks(html, url, report = () => {}) {
   const tags = /<!--|<([a-z][a-z0-9:-]*)(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
   const sources = [];
   let base;
@@ -39,7 +39,11 @@ export function servedLinks(html, url) {
     if (name === 'plaintext') break;
     if (['script', 'link', 'base'].includes(name)) {
       const attrs = attributes(match[2]);
-      if (name === 'script' && attrs.get('src')) sources.push(attrs.get('src'));
+      if (name === 'script') {
+        if (!attrs.has('src')) report('inline');
+        else if (attrs.get('src').trim()) sources.push(attrs.get('src'));
+        else report('empty source');
+      }
       if (name === 'link' && attrs.get('rel')?.toLowerCase().split(/\s+/).includes('modulepreload') && attrs.get('href')) {
         sources.push(attrs.get('href'));
       }
@@ -60,19 +64,22 @@ export function servedLinks(html, url) {
   for (const source of sources) {
     try {
       const link = new URL(source, base ?? url);
-      if (link.origin !== url.origin || link.username || link.password) continue;
+      if (link.origin !== url.origin || link.username || link.password) {
+        report('outside same-origin scope or contains credentials');
+        continue;
+      }
       link.hash = '';
       links.add(link.href);
-      if (links.size === 30) break;
-    } catch { /* An unparseable attribute cannot identify a resource. */ }
+    } catch { report('invalid URL'); }
   }
   return links;
 }
 
 function assetText(asset) {
-  if (asset.status < 200 || asset.status >= 300 || asset.cut) return undefined;
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(asset.bytes); }
-  catch { return undefined; }
+  if (asset.status < 200 || asset.status >= 300) return { skip: asset.status };
+  if (asset.cut) return { skip: 'over 10 MiB' };
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(asset.bytes) }; }
+  catch { return { skip: 'not UTF-8' }; }
 }
 
 export async function scanServed(id, input, args) {
@@ -84,27 +91,58 @@ export async function scanServed(id, input, args) {
   const jar = args[1];
   if (jar !== undefined && jar !== id) throw new Error('Refused: served needs a login jar from this run.');
   const page = await readServedAsset(url.href, { jar });
-  const html = assetText(page);
+  const { text: html } = assetText(page);
   if (html === undefined) throw new Error('Refused: served needs a successful UTF-8 page of at most 10 MiB.');
   const lines = [];
   const byEye = [];
   let files = 0;
   let bytes = 0;
-  for (const link of servedLinks(html, url)) {
-    let asset;
-    try { asset = await readServedAsset(link, { jar }); }
-    catch { continue; }
-    const text = assetText(asset);
-    if (text === undefined) continue;
-    files++;
-    bytes += asset.size;
-    const label = safeLabel(maskLoginValues(new URL(link).pathname));
+  const pathLabel = target => safeLabel(maskLoginValues(target.pathname));
+  function scan(text, label) {
     for (const hit of findLeakEvidence(text)) {
       if (!hit.byEye) lines.push(`${label}:${hit.line}  ${hit.pattern}  ${maskValue(hit.value)}`);
     }
     for (const hit of findPublicSettings(text)) byEye.push(`${label}:${hit.line}  ${safeLabel(hit.name)}`);
   }
-  if (byEye.length) lines.push('Check by eye — public-prefix settings:', ...byEye);
+  // The page includes the inline bodies. Scan it once to preserve line numbers.
+  scan(html, pathLabel(url));
+  let inline = 0;
+  let excluded = 0;
+  const links = servedLinks(html, url, reason => {
+    if (reason === 'inline') lines.push(`inline script ${++inline}: checked`);
+    else lines.push(`excluded script ${++excluded}: skipped: ${reason}`);
+  });
+  let attempted = 0;
+  for (const link of links) {
+    const label = pathLabel(new URL(link));
+    if (++attempted > 30) {
+      lines.push(`${label}: skipped: over the 30-file cap`);
+      continue;
+    }
+    let asset;
+    try { asset = await readServedAsset(link, { jar }); }
+    catch (error) {
+      const reason = error.code === 'BREAK_IT_DEADLINE' ? 'no answer within 5 s' : 'request failed';
+      lines.push(`${label}: skipped: ${reason}`);
+      continue;
+    }
+    const { text, skip } = assetText(asset);
+    if (skip !== undefined) {
+      lines.push(`${label}: skipped: ${skip}`);
+      continue;
+    }
+    scan(text, label);
+    lines.push(`${label}: checked`);
+    files++;
+    bytes += asset.size;
+  }
+  if (byEye.length) {
+    lines.push('Check by eye — public-prefix settings:');
+    for (const line of byEye) lines.push(line);
+  }
   lines.push(`Checked ${files} files (${bytes} bytes); not followed: imports inside scripts, files over 10 MiB, other hosts.`);
+  const found = inline + excluded + links.size;
+  const checked = inline + files;
+  lines.push(`${checked < found ? 'coverage is incomplete — ' : ''}found ${found}, checked ${checked}`);
   return lines.join('\n');
 }

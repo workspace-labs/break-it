@@ -103,7 +103,9 @@ test('shop resilience fixtures show stale stock, missing route and lost process 
 test('repaired shop resilience fixtures recover and serve updated data', { skip: process.platform === 'win32' }, async t => {
   const app = await shop(t, true);
   assert.doesNotMatch(command('scan', app.id), /Weak or default values \(C07\):/);
-  assert.match(command('served', app.id, app.front), /^Checked 1 files/);
+  const coverage = command('served', app.id, app.front);
+  assert.match(coverage, /Checked 1 files/);
+  assert.match(coverage, /found 1, checked 1$/);
   assert.match(app.send('GET', app.front + '/api/stock'), /"notebook":12/);
   assert.match(app.send('POST', app.backend + '/login', '--json', '{"user":"A","password":"example-a"}', '--jar', app.id), /Status: 200/);
   assert.match(app.send('PUT', app.backend + '/stock/notebook', '--json', '{"count":18}', '--jar', app.id), /Status: 200/);

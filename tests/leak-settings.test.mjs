@@ -128,6 +128,16 @@ test('C07 skips empty entries, references, placeholders and all template names',
   assert.equal(output, 'No secrets found');
 });
 
+test('a weak setting stays fully masked in C01 and C06, nearby strong values keep their exact masks', async t => {
+  const output = await scan(t, {
+    '.env': 'DB_PASSWORD=password123\nAPI_KEY=synthetic-token-E5!9',
+    'public/env.js': 'const VITE_PASSWORD = "password123";',
+  });
+  assert.match(output, /^\.env:1  generic db_password  •••• \(11 chars\)\n\.env:2  generic api_key  syn…E5!9 \(20 chars\)/);
+  assert.equal(output.match(/•••• \(11 chars\)/g)?.length, 6);
+  assert.doesNotMatch(output, /pas…|d123|password123/);
+});
+
 test('C07-only findings preserve the final legacy summary line', async t => {
   assert.equal(await scan(t, { '.env': 'DB_PASSWORD=changeme' }),
     'Weak or default values (C07):\n.env:1  DB_PASSWORD  •••• (8 chars)  common default, shorter than 12 characters, letters only\nNo secrets found');

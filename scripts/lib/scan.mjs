@@ -75,12 +75,13 @@ async function scanFile(file, relative) {
         // provider token. Retain spans, not just starts, across that boundary.
         if (reportedSpans.some(span => absoluteIndex < span.end && absoluteEnd > span.start)) continue;
         if (absoluteEnd > nextBase) nextSpans.push({ start: absoluteIndex, end: absoluteEnd });
+        const masked = weakStarts.has(hit.index) ? hiddenValue(hit.value) : maskValue(hit.value);
         if (hit.byEye) {
-          reviewLines.push(`  line ${lineBase + hit.line - 1}  ${safeLabel(hit.parent)}.${safeLabel(hit.key)} = ${maskValue(hit.value)}`);
+          reviewLines.push(`  line ${lineBase + hit.line - 1}  ${safeLabel(hit.parent)}.${safeLabel(hit.key)} = ${masked}`);
         } else {
           const location = `${label}:${lineBase + hit.line - 1}  ${hit.pattern}  `;
-          lines.push(location + maskValue(hit.value));
-          if (browserBound) browserLines.push(location + (weakStarts.has(hit.index) ? hiddenValue(hit.value) : maskValue(hit.value)));
+          lines.push(location + masked);
+          if (browserBound) browserLines.push(location + masked);
         }
       }
       for (const kind of ['browser', 'weak']) {

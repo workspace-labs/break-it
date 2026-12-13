@@ -107,10 +107,12 @@ history as evidence. Name the field, masked value, location and observed effect.
   ```
 
   For a page that needs a disposable login, `--jar <run-id>` can reuse this
-  run's jar. The command reads up to 30 direct same-origin scripts and module
+  run's jar. The command scans the page including inline scripts, then
+  reads up to 30 direct same-origin scripts and module
   preloads, up to 10 MiB per file. It shows masked pattern hits and a separate
   list of sensitive public-prefix names to check by eye. It never shows the
-  source bodies. Public prefixes alone call for review. Check the field name,
+  source bodies. Record each skipped script and the final counts. Treat any
+  gap as incomplete coverage. Public prefixes alone call for review. Check the field name,
   where it is used, and the provider's documentation. Publishable and anonymous
   keys intended for browser use, such as Stripe `pk_` keys, are a safe control.
 - **BLOCKED:** The inspected files and served assets contain no secret meant
