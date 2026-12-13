@@ -7,40 +7,37 @@ records its own verification separately; Claude has not reviewed that patch yet.
 The 0.4.0 section also records this merge; its independent review is pending.
 All runs were on macOS. **Windows has not been tested yet.**
 
-## 0.8.0 work in progress — 2026-12-11
+## 0.8.0 — Family H and leak checks, fix round 1 (2026-12-13)
 
-- Baseline `29aafbe` passed 484 selected defensive tests on each of Node
-  18.20.8, 20.20.2 and 22.23.1. The brief reports 654 baseline tests. The
-  complete suite includes active vulnerability reproduction and was outside
-  this verification run.
-- The partial candidate passed 527 tests on each installed Node version.
-  Node 18 took 43.89 seconds, Node 20 took 43.70 seconds, and Node 22 took
-  42.03 seconds. Four additional shop source checks passed per version.
-- The two shop resilience fixtures covered H01–H04, H06, C06 and C07. The
-  initial copy showed the seven planted conditions. The repaired copy
-  passed those checks. Both copies were cleaned up. Together they took
-  35.75 seconds on Node 20. The example has no Docker setup. The existing
-  A–G demo and its report were outside this run.
-- The readiness timeout completed in 32.17 seconds including launch and
-  list. The command reported its 30-second readiness limit, and the part
-  stayed registered and running until cleanup.
-- An early Node 18 run caught a status-file read racing an atomic replace.
-  A new test forced that timing, failed on the earlier implementation and
-  passed after the fix. Its hard-link control still refused a shared file.
-- Docker 29.8.1 with Compose v5.5.1 parsed a benign fixture using
-  `config --format json --no-env-resolution`. It resolved its bind and
-  environment files inside the copy and returned normalized service, port,
-  volume and network records. The Docker daemon was unavailable. The
-  lifecycle tests used a PATH stub. Windows execution remains unverified.
-- H07 uses checks of the production address and origin policy in source.
-  The active credentialed-origin probe and the 0.8.0 version stamp remain
-  open. Independent review is pending.
+Builder verification on macOS 27.2.1 arm64. Independent review is pending.
+The starting commit `377b022` passed 697/697 on Node 20.20.2 from an archive
+using `node --test --test-concurrency=4` (82.90 s). Local servers and process
+metadata require permission. A sandbox run without those permissions failed.
 
-Selected regression command:
-
-```sh
-node --test --test-concurrency=4 tests/leak*.test.mjs tests/{files,files-docs,links,receipts,receipt-directory,report,safety,send,walls,parts-process,parts-compose,parts-shop,fail,served}.test.mjs
-```
+- **Full suite** with `node --test --test-concurrency=2` and a separate
+  temporary directory per version on the code in `135db99`.
+  - Node 18.20.8 — 718 passed, 0 failed, 0 skipped in 197.97 s.
+  - Node 20.20.2 — 718 passed, 0 failed, 0 skipped in 191.79 s.
+  - Node 22.23.1 — 718 passed, 0 failed, 0 skipped in 196.55 s.
+- On the old implementation, 11 selected regressions failed as expected.
+  They cover F1–F6 and G1–G4, including the missing version and demo results.
+  A separate run with live synthetic processes confirmed the earlier-exit
+  label, readable short settings, hidden password, HTTP 200 recovery and seal.
+- Node 20.20.2, `node scripts/demo-shop.mjs --write`, **72.82 s**.
+  Both seals passed. The generated report matched stdout byte for byte.
+  Round 1 had **43 tried, 12 blocked, 31 findings**. Round 2 had **43 tried,
+  43 blocked, 0 findings**. The original 23 finding blocks matched after
+  normalizing the temporary run ID. Both rounds skipped H05 because the
+  example has no Docker setup. H07 reads the example origin policy in source.
+- Earlier four-worker runs showed 718/718 on Node 18, 716/718 on Node 20,
+  and 717/718 on Node 22. The H02 recovery failure on 22 was reproduced with
+  a pooled connection reset after resume. The example proxy now uses a fresh
+  connection per request. An earlier Node 20 run detected that fixture edit
+  during its seal check. A separate cleanup assertion in the malformed
+  findings test on 20 failed once and passed alone. Its cause is unconfirmed.
+  No seal, cleanup or timing assertion was relaxed.
+- Docker lifecycle coverage used a local stub only. The real Docker check
+  belongs to independent review. No Windows or Linux execution in this round.
 
 ## In one table
 
