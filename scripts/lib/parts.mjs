@@ -251,7 +251,7 @@ export async function stopProcess(context, name, { cleanup = false } = {}) {
   const { pid, owned, appPid, missing } = await snapshot(context, name, record);
   if (!owned) {
     if (!cleanup || !Number.isSafeInteger(pid) || await hasMembers(pid)) {
-      if (cleanup && missing) {
+      if (missing) {
         const guidance = `supervisor gone; app pid ${appPid ?? 'unknown'} may still run. Verify the app, stop it yourself and run cleanup again.`;
         throw Object.assign(new Error(guidance), { guidance });
       }

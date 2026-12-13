@@ -360,7 +360,10 @@ test('lost supervisor shows the app PID, refuses actions and permits cleanup aft
     assert.equal(partCommand(id, 'list').trim(),
       `api process unverified — supervisor gone; app pid ${appPid} may still run`);
     assert.notEqual(cli('part', id, 'restart', 'api').status, 0);
-    assert.notEqual(cli('part', id, 'stop', 'api').status, 0);
+    const stopped = cli('part', id, 'stop', 'api');
+    assert.notEqual(stopped.status, 0);
+    assert.ok(stopped.stderr.includes('supervisor gone; app pid ' + appPid + ' may still run'), stopped.stderr);
+    assert.match(stopped.stderr, /stop it yourself and run cleanup again/);
     const refused = cli('cleanup', id);
     assert.notEqual(refused.status, 0);
     assert.ok(refused.stderr.includes(`api — supervisor gone; app pid ${appPid} may still run`), refused.stderr);
