@@ -140,6 +140,26 @@ test('part CLI reports early exit and masks the tool inputs and app log', posix,
   for (const value of [argument, environment]) assert.ok(!(logged.stdout + logged.stderr + started.stdout + started.stderr).includes(value));
 });
 
+test('part log masks embedded passwords even across writes and keeps ordinary settings readable', posix, async t => {
+  const { id, run } = await fixture(t, `
+    const value = process.env.DB_PASSWORD;
+    console.log('listening on port', process.env.PORT + ', connection online');
+    console.log('key_' + value, value + 'xyz', 'X' + value, 'https://example.invalid/p/' + value + '/q');
+    process.stdout.write('split_' + value.slice(0, 9));
+    setTimeout(() => console.log(value.slice(9) + '0'), 25);
+  `);
+  const password = 'fixture-long-pass-12';
+  assert.equal(password.length, 20);
+  partCommand(id, 'start', 'app', '--dir', '.', '--env', 'DB_PASSWORD=' + password,
+    '--env', 'MODE=on', '--env', 'PORT=47130', '--', 'node', 'app.mjs');
+  const expected = 'listening on port 47130, connection online\n' +
+    'key_•••• ••••xyz X•••• https://example.invalid/p/••••/q\nsplit_••••0\n';
+  assert.equal(partCommand(id, 'log', 'app'), expected);
+  await run(async context => {
+    assert.equal(await readFile(path.join(context.dir, 'parts', 'app.log'), 'utf8'), expected);
+  });
+});
+
 test('failed starts free slots and still cap logs on disk and in output', posix, async t => {
   const { run } = await fixture(t, `process.stdout.write(('log line\\n').repeat(620_000));`);
   await run(async context => {

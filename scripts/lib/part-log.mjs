@@ -8,16 +8,21 @@ const logLimit = 5 * 1024 * 1024;
 const displayLimit = 4096;
 
 function uniqueValues(args, env) {
-  const values = new Set();
+  const values = new Map();
+  function add(value, sensitive = false) {
+    if (!value) return;
+    const wholeToken = Array.from(value).length < 8;
+    if (!wholeToken || sensitive) values.set(value, { value, wholeToken });
+  }
   for (const [name, value] of Object.entries(env)) {
-    if (value && (sensitiveName(name) || Array.from(value).length >= 8)) values.add(value);
+    add(value, sensitiveName(name));
   }
   for (const arg of args) {
-    if (Array.from(arg).length >= 8) values.add(arg);
+    add(arg);
     const assigned = /^--?[^=]+=(.+)$/s.exec(arg);
-    if (assigned && Array.from(assigned[1]).length >= 8) values.add(assigned[1]);
+    if (assigned) add(assigned[1]);
   }
-  return [...values].sort((a, b) => b.length - a.length);
+  return [...values.values()].sort((a, b) => b.value.length - a.value.length);
 }
 
 // Literal matching avoids treating command arguments as regular expressions.
@@ -30,10 +35,12 @@ function maskTokens(text, values, end = text.length, previous = '') {
   while (position < end) {
     let at = end;
     let length = 0;
-    for (const value of values) {
+    for (const { value, wholeToken } of values) {
       for (let i = text.indexOf(value, position); i >= 0 && i < at; i = text.indexOf(value, i + 1)) {
-        const left = i ? text.slice(Math.max(0, i - 2), i) : previous;
-        if (endsWord.test(left) || startsWord.test(text.slice(i + value.length, i + value.length + 2))) continue;
+        if (wholeToken) {
+          const left = i ? text.slice(Math.max(0, i - 2), i) : previous;
+          if (endsWord.test(left) || startsWord.test(text.slice(i + value.length, i + value.length + 2))) continue;
+        }
         at = i;
         length = value.length;
         break;
@@ -57,8 +64,8 @@ export function openPartLog(file, { args, env }) {
   let bytes = info.size;
   let unavailable = false;
   const values = uniqueValues(args, env);
-  const longest = values[0]?.length ?? 0;
-  const multiline = values.some(value => value.includes('\n'));
+  const longest = values[0]?.value.length ?? 0;
+  const multiline = values.some(({ value }) => value.includes('\n'));
 
   function write(text) {
     const buffer = Buffer.from(text);
