@@ -7,6 +7,42 @@ records its own verification separately; Claude has not reviewed that patch yet.
 The 0.4.0 section also records this merge; its independent review is pending.
 All runs were on macOS. **Windows has not been tested yet.**
 
+## 0.8.0 — Family H, fix round 2 (2026-12-13)
+
+Builder verification on macOS 27.2.1 arm64 at `f05d1cb`. Independent
+re-review is pending. Each Node version ran `node --test --test-concurrency=2`
+with a separate temporary directory and access to loopback and process metadata.
+
+- Node 18.20.8 — 721 passed, 0 failed, 0 skipped in 201.41 s.
+- Node 20.20.2 — 721 passed, 0 failed, 0 skipped in 195.59 s.
+- Node 22.23.1 — 721 passed, 0 failed, 0 skipped in 200.60 s.
+
+The 718 existing tests remain, with the long argument expectation updated
+and the lost-supervisor refusal checked more closely. Three tests were added.
+On Node 20.20.2, the original part log, process and Compose files passed
+42/42 on `2733a7f`. With the revised tests against the old code, 40 passed
+and five failed as expected. All five failures also reproduced with the final
+tests in a separate archive of `2733a7f` and passed on all three runtimes.
+
+- **N1** — checked the saved log and CLI output with a 20-character value
+  embedded in words, a URL and two writes. Also tested live byte-by-byte
+  capture, a pre-existing log, Unicode length, short sensitive words and
+  readable settings. An extra Node 20 probe passed 144 split cases and
+  12 direct reads.
+- **N2** — after losing its supervisor the app stayed alive with no SIGTERM
+  marker. Named stop and cleanup both gave its PID and manual recovery steps.
+  Cleanup succeeded after the fixture exited.
+- **N3** — the first change still rejected a leading comment after a UTF-8
+  byte order mark. The final Compose tests passed 30/30 including that case.
+  A separate source check allowed 81 comment cases and refused 135 others
+  including real directives, quoted text and ambiguous blocks. Docker was
+  stubbed. A real engine run belongs to independent review.
+- **Shop demo** — Node 20.20.2, `node scripts/demo-shop.mjs`, 72.88 s.
+  Both seals passed. **43 tried, 12 blocked, 31 got through** became
+  **43 tried, 43 blocked, 0 got through**. Both rounds skipped H05 because
+  the example has no Docker setup. Output matched `examples/shop-app-report.md`
+  byte for byte after normalizing only the temporary escape filename's UUID.
+
 ## 0.8.0 — Family H and leak checks, fix round 1 (2026-12-13)
 
 Builder verification on macOS 27.2.1 arm64. Independent review is pending.

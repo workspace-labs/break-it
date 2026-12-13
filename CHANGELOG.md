@@ -2,6 +2,10 @@
 
 ## [0.8.0] - 2026-12-13
 
+- Fix round 2 — mask declared values of eight or more characters even inside
+  other text in part logs. Give the app PID and recovery steps when a part's
+  supervisor is gone. Allow file-loading words in clear Compose comments.
+
 - Fix round 1 — show skipped scripts and earlier exits, keep short log values
   readable and weak settings hidden, report lost supervisors, block wrapper
   launchers and show each timeout caveat once. Recover from failed starts and
