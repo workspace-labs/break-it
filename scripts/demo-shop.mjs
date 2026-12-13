@@ -1,6 +1,6 @@
 // Reproducible teaching fixture only; not a generic attack runner or code fixer.
 import { fork, spawnSync } from 'node:child_process';
-import { sendRequest } from './lib/send.mjs';
+import { sendRequest, shopPorts } from './lib/send.mjs';
 import { runLoad } from './lib/load.mjs';
 import { runNet } from './lib/network.mjs';
 import { makeFile } from './lib/files.mjs';
@@ -480,6 +480,160 @@ export async function probeShop(port, folder, runId) {
     attacks: { tried: runId ? 32 : 10, blocked, gotThrough: findings.length } };
 }
 
+function scanShop(scan) {
+  if (scan === 'No secrets found') return {};
+  const [config, client, browserTitle, browserHit, prefix, weakTitle, weak, ...extra] = scan.split('\n');
+  const configHit = /^(config\.mjs:[1-9]\d*)  (generic api_key  .+)$/.exec(config);
+  const clientHit = /^(public\/app\.js:[1-9]\d*)  generic vite_api_key  (.+)$/.exec(client);
+  const weakHit = /^(stock-db\.mjs:[1-9]\d*)  STOCK_DB_PASSWORD  •••• \(\d+ chars\)  common default, .+fallback in code$/.exec(weak);
+  if (!configHit || !clientHit || !weakHit || extra.length ||
+      browserTitle !== 'Sent to the browser (C06):' || browserHit !== client ||
+      prefix !== `${clientHit[1]}  VITE_API_KEY  ${clientHit[2]}  (public prefix)` ||
+      weakTitle !== 'Weak or default values (C07):') {
+    throw new Error('Unexpected file-scan result in synthetic shop');
+  }
+  return { configHit, clientHit, weakHit };
+}
+
+async function probeParts(runId, copy, result, { clientHit, weakHit }) {
+  const read = file => readFile(path.join(copy, file), 'utf8');
+  const expect = (condition, id) => {
+    if (!condition) throw new Error(`Inconclusive synthetic shop evidence for ${id}`);
+  };
+  const record = (hit, id, severity, title, Tried, Saw, Where, Advice) => {
+    result.attacks.tried++;
+    if (hit) {
+      result.findings.push({ id, severity, title, Tried, Saw, Where, Advice });
+      result.attacks.gotThrough++;
+    } else result.attacks.blocked++;
+  };
+  const source = { 'production.json': await read('production.json'),
+    'front.mjs': await read('front.mjs'), 'server.mjs': await read('server.mjs') };
+  const where = (file, anchor) => {
+    const line = source[file].split('\n').findIndex(text => text.includes(anchor)) + 1;
+    expect(line > 0, file);
+    return `${file}:${line}`;
+  };
+
+  // A teaching deployment setting, never applied to this localhost server.
+  const policy = JSON.parse(source['production.json']);
+  const any = policy.allowedOrigins === 'any';
+  expect(policy.allowCredentials === true && (any || (Array.isArray(policy.allowedOrigins) &&
+    policy.allowedOrigins.length === 1 && policy.allowedOrigins[0] === policy.frontendOrigin)), 'H07');
+  record(any, 'H07', 'CRITICAL', 'Production settings allow any web origin',
+    'Read the example production origin policy in the copy',
+    'Found by reading the settings only. They allow credentials from any origin.',
+    where('production.json', '"allowedOrigins"'), 'Allow only the intended shop frontend origin');
+  record(weakHit, 'C07', 'CRITICAL', 'The stock store has a default password',
+    'Scanned the stock store settings before launch',
+    'The code falls back to a common default if its environment setting is missing',
+    weakHit?.[1], 'Require a strong value from the environment and refuse startup without it');
+
+  result.skipped.push({ id: 'H05', reason: 'the example has no Docker setup' });
+  const supported = ['darwin', 'linux'].includes(process.platform);
+  record(clientHit, 'C06', 'CRITICAL', 'The browser receives a private key',
+    supported ? 'Scanned the public folder and checked the script served by the frontend' : 'Scanned the public folder',
+    supported ? 'Both checks found the same masked synthetic key in app.js' : 'The public script contains a synthetic key',
+    clientHit?.[1], 'Keep private keys on the server and rebuild the browser script without them');
+  if (!supported) {
+    for (const id of ['H01', 'H02', 'H03', 'H04', 'H06', 'H-safe', 'C06-served']) {
+      result.skipped.push({ id, reason: 'This platform does not support run-owned process groups' });
+    }
+    return;
+  }
+
+  const [dbPort, backendPort, frontPort] = await shopPorts();
+  const origin = port => `http://127.0.0.1:${port}`;
+  const backend = origin(backendPort);
+  const front = origin(frontPort);
+  const stock = front + '/api/stock';
+  const part = (...args) => cli('part', runId, ...args);
+  const start = (name, port, file, route, ...env) => {
+    const settings = [`PORT=${port}`, ...env].flatMap(pair => ['--env', pair]);
+    expect(/^ready after \d/m.test(part('start', name, '--dir', '.', ...settings,
+      '--ready', origin(port) + route, '--', 'node', file)), name);
+  };
+  const send = (method, url, ...args) => cli('send', method, url, ...args);
+  const control = () => {
+    const list = part('list').split('\n');
+    expect(list.length === 3 && ['db', 'backend', 'front'].every(name =>
+      list.some(row => row.startsWith(name + ' process running '))), 'part list');
+    expect(/^Status: 200\n.*"notebook":\d+/.test(send('GET', stock + '?refresh=1')), 'stock control');
+  };
+  const fail = (name, kind, url, ...args) => {
+    const output = cli('fail', runId, name, kind, '--probe', url, '--for', '1', '--recover', '2', ...args);
+    expect(/^before: 200 /.test(output) && /^restored: /m.test(output), name);
+    return output;
+  };
+  const outage = (name, url, other, error, id, title, Tried, Where, Advice) => {
+    const output = fail(name, 'stop', url);
+    const crashed = output.includes(`${other} EXITED (code 1) at t+`);
+    if (crashed) expect(/^ready after \d/m.test(part('restart', other)), other);
+    else expect(output.includes(error) && output.includes('after: answered 200'), id);
+    record(crashed, id, 'CRITICAL', title, Tried, `The ${other} process exited with code 1`, Where, Advice);
+  };
+
+  try {
+    const password = 'STOCK_DB_PASSWORD=synthetic-9-stock-only';
+    start('db', dbPort, 'stock-db.mjs', '/stock', password);
+    start('backend', backendPort, 'server.mjs', '/catalog', password, `STOCK_DB_URL=${origin(dbPort)}`);
+    start('front', frontPort, 'front.mjs', '/', `BACKEND_URL=${backend}`);
+    control();
+    const served = cli('served', runId, front + '/');
+    expect(served.includes('found 1, checked 1') && !served.includes('incomplete') &&
+      (clientHit ? served.includes('/app.js:1  VITE_API_KEY') && served.includes(clientHit[2]) :
+        !served.includes('VITE_API_KEY') && !served.includes('generic ')), 'C06');
+
+    outage('backend', stock, 'front', 'Status: 502', 'H01', 'The frontend stops when the backend goes offline',
+      'Stopped the backend while reading stock through the frontend', where('front.mjs', 'const survivesBackendLoss'),
+      'Show a temporary error and keep the frontend running');
+    const hang = fail('backend', 'hang', stock, '--wait', '30', '--queue', '10');
+    const timeout = hang.includes('no answer within 30 s');
+    expect(hang.includes('after: answered 200'), 'H02 recovery');
+    expect(hang.includes('queued: 10 sent') &&
+      (timeout ? source['front.mjs'].includes('const proxyTimeout = false;') &&
+        source['front.mjs'].includes('proxyTimeout ? AbortSignal.timeout(3000) : undefined') :
+        hang.includes('Status: 504') && /· 0 failed$/m.test(hang)), 'H02');
+    record(timeout, 'H02', 'SMALL', 'The frontend has no deadline for a stalled backend',
+      'Paused the backend and read stock through the frontend',
+      'No reply within 30 seconds. Reading the proxy call confirmed its timeout was disabled.',
+      where('front.mjs', 'const proxyTimeout'), 'Set a request timeout and show a clear temporary error');
+    outage('db', backend + '/stock?refresh=1', 'backend', 'Status: 503', 'H03',
+      'The backend stops when the stock store goes offline', 'Stopped the store during an uncached stock read',
+      where('server.mjs', 'const survivesDatabaseLoss'), 'Keep serving requests and retry the store on the next read');
+
+    expect(/^Status: 200/.test(send('POST', backend + '/login', '--json',
+      '{"user":"A","password":"example-a"}', '--jar', runId)), 'stock sign-in');
+    expect(/^Status: 200\n.*"notebook":12/.test(send('GET', stock)), 'H04 before');
+    expect(/^Status: 200\n.*"count":18/.test(send('PUT', backend + '/stock/notebook',
+      '--json', '{"count":18}', '--jar', runId)), 'H04 update');
+    const cached = send('GET', stock);
+    const stale = cached.includes('"notebook":12');
+    expect(/^Status: 200\n.*"notebook":18/.test(send('GET', stock + '?refresh=1')) &&
+      /^Status: 200/.test(cached) && (stale ? source['server.mjs'].includes('const freshStock = false;') :
+        cached.includes('"notebook":18')), 'H04');
+    record(stale, 'H04', 'SMALL', 'The stock count stays out of date',
+      'Updated the notebook count from 12 to 18 and repeated the original read',
+      'The update and uncached read confirmed 18. The ordinary read still showed 12 with no cache expiry.',
+      where('server.mjs', 'const freshStock'), 'Clear cached stock after a successful write');
+
+    const client = await read('public/app.js');
+    expect(['/api/stock', '/api/orders/1', '/api/wishlist'].every(route => client.includes(`'${route}'`)) &&
+      client.includes('if (!response.ok) return;'), 'frontend callers');
+    expect(/^Status: 200/.test(send('GET', backend + '/orders/1', '--jar', runId)), 'H06 orders');
+    const wishlist = send('GET', backend + '/wishlist', '--jar', runId);
+    expect(/^Status: (200|404)\n/.test(wishlist), 'H06');
+    record(wishlist.startsWith('Status: 404'), 'H06', 'SMALL', 'The wishlist route is missing',
+      'Read the frontend caller and requested its backend route while signed in', 'GET /wishlist returned HTTP 404',
+      where('server.mjs', 'const wishlistRoute'), 'Provide the route used by the frontend');
+    control();
+    result.attacks.tried++;
+    result.attacks.blocked++;
+  } finally {
+    part('stop', 'all');
+  }
+}
+
 async function round(source, number, workspace, runFolders) {
   cli('check', source, '--url', 'http://localhost:4000');
   const runId = cli('copy', source);
@@ -489,17 +643,13 @@ async function round(source, number, workspace, runFolders) {
   let reported = false;
   try {
     const before = cli('scan', runId);
-    // The original single-process example measures the configuration finding.
-    // The served and stock-store examples are covered by their own fixtures.
-    const originalScan = before.split(/\n(?:Sent to the browser \(C06\)|Weak or default values \(C07\)):/, 1)[0]
-      .split('\n').filter(line => !line.startsWith('public/app.js:'));
-    const configHit = /^(config\.mjs:[1-9]\d*)  (.+)$/.exec(originalScan[0] ?? '');
-    if (originalScan.length && originalScan[0] !== 'No secrets found' && (!configHit || originalScan.length !== 1)) {
-      throw new Error('Unexpected file-scan result in synthetic shop');
-    }
-    if (before.includes('.env.example:')) throw new Error('Placeholder safe control was flagged');
+    const scan = scanShop(before);
+    const { configHit } = scan;
     app = await startShop(copy);
     const findings = await probeShop(app.port, copy, runId);
+    await stopShop(app);
+    app = undefined;
+    await probeParts(runId, copy, findings, scan);
     const after = cli('scan', runId);
     if (after !== before) throw new Error('Unexpected new file-scan result after synthetic tries');
     findings.attacks.tried += 2;
@@ -512,8 +662,6 @@ async function round(source, number, workspace, runFolders) {
       findings.attacks.gotThrough++;
     } else findings.attacks.blocked++;
 
-    await stopShop(app);
-    app = undefined;
     const seal = cli('seal', runId);
     if (!seal.includes('Seal: real project unchanged')) throw new Error('Seal did not pass');
     const cleanup = cli('cleanup', runId);
@@ -547,11 +695,24 @@ export async function runDemo() {
     for (const name of ['limited', 'validateEmpty', 'requireOwner', 'omitPrivate', 'hideDetails', 'releaseCatalogWork',
       'limitUploads', 'safeUploadNames', 'downloadUploads', 'safeDownloadPaths', 'privateUploads',
       'keepCompleteUploads', 'boundedConnections', 'invalidateLogout', 'unpredictableSessions', 'expireSessions',
-      'invalidateOtherSessions', 'protectedCookie', 'uniformLoginErrors']) {
+      'invalidateOtherSessions', 'protectedCookie', 'uniformLoginErrors',
+      'survivesDatabaseLoss', 'freshStock', 'wishlistRoute']) {
       source = source.replace(`const ${name} = false;`, `const ${name} = true;`);
     }
     await writeFile(file, source);
     await writeFile(path.join(fixed, 'config.mjs'), 'export const API_KEY = "";\n');
+    const front = path.join(fixed, 'front.mjs');
+    await writeFile(front, (await readFile(front, 'utf8'))
+      .replace('const survivesBackendLoss = false;', 'const survivesBackendLoss = true;')
+      .replace('const proxyTimeout = false;', 'const proxyTimeout = true;'));
+    const client = path.join(fixed, 'public/app.js');
+    await writeFile(client, (await readFile(client, 'utf8')).replace(/^const VITE_API_KEY[^\n]+\n/, ''));
+    const store = path.join(fixed, 'stock-db.mjs');
+    await writeFile(store, (await readFile(store, 'utf8')).replace(/(process\.env\.STOCK_DB_PASSWORD \|\| )'[^']+'/, "$1''"));
+    const policyFile = path.join(fixed, 'production.json');
+    const policy = JSON.parse(await readFile(policyFile, 'utf8'));
+    policy.allowedOrigins = [policy.frontendOrigin];
+    await writeFile(policyFile, JSON.stringify(policy, null, 2) + '\n');
     const second = await round(fixed, 2, workspace, runFolders);
     return { output: `${first.report}\n\n${second.report}\n`,
       rounds: [first.findings, second.findings], runFolders };

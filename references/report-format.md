@@ -134,7 +134,7 @@ not emit secret-bearing evidence or consume its cleanup receipt.
 ## Output shape
 
 ```text
-BREAK-IT REPORT shop-app · version 0.7.0
+BREAK-IT REPORT shop-app · version 0.8.0
 Seal: real project unchanged
 Attacks: 2 tried   1 blocked   1 got through
 

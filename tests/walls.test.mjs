@@ -38,6 +38,7 @@ test('W6 only send owns network primitives, demo pins literal loopback through s
   const demo = await readFile(path.join(root, 'scripts/demo-shop.mjs'), 'utf8');
   assert.match(demo, /http:\/\/127\.0\.0\.1:\$\{port\}\$\{route\}/);
   assert.match(demo, /sendRequest\(/);
+  assert.doesNotMatch(demo, networkImport, 'scripts/demo-shop.mjs');
   const sender = await readFile(path.join(root, 'scripts/lib/send.mjs'), 'utf8');
   assert.match(sender, /checkUrl\(input\)/);
   assert.doesNotMatch(sender, /['"](?:node:)?(?:tls|dgram|dns|child_process)(?:\/promises)?['"]|\bfetch\s*\(/);

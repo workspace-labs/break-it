@@ -3,7 +3,7 @@ name: break-it
 description: "Use when an independent reviewer asks to break, attack, or stress-test their own project before release, on a throwaway localhost copy. Tests bad input, access control, bad file uploads, resilience under bounded load, bad network connections, login and sessions, backend, database and Docker failures, stale data, keys sent to the browser, weak settings, and leaks in files, history, replies and logs. Reports holes. Never for the builder testing their own delivery, live sites, other people's systems, code fixes or performance benchmarking."
 ---
 
-# Break-it 0.7.0
+# Break-it 0.8.0
 
 Find holes in the owner's own project before release. Only the independent reviewer
 (scanner) uses this skill. It reports evidence in plain words; it never fixes code.
@@ -72,10 +72,14 @@ the app's working folder separately. Do not install tools or dependencies.
    For Family H, start parts through the run so their identities can be verified.
    Use an offline launch and set `--ready` to the copy's localhost origin.
    For Compose, use a file inside the copy and images already on the local engine.
+   To start only selected services, repeat `--service <name>` for each one.
+   Dependencies stay off unless named. After a process crashes, restart it by
+   its recorded name with `part <run-id> restart <name>`. If it exited at
+   startup, you can also reuse the name for a new start.
 
    ```text
    node scripts/break-it.mjs part <run-id> start backend --dir . --ready http://127.0.0.1:4000/health -- node server.mjs
-   node scripts/break-it.mjs part <run-id> compose --file compose.yaml
+   node scripts/break-it.mjs part <run-id> compose --file compose.yaml --service db
    node scripts/break-it.mjs served <run-id> http://127.0.0.1:4000/
    ```
    Use `send` for ordinary per-request tries and control requests:
@@ -254,6 +258,7 @@ the app's working folder separately. Do not install tools or dependencies.
    Use invented example data; do not copy private values into findings. A whole
    secret is never printed, saved, or reported: use its first 3 characters + `…`
    + last 4 and its length; values of 8 characters or fewer use `•••• (N chars)`.
+   Always use the full length-only mask for C07 values, even on matching C01 lines.
    For C03/C04 use `send`; describe private fields without copying their values.
    For an observed Family D failure, use its D01–D04 id and the same
    Tried/Saw/Where/Advice fields with a real `file:line` in the copy; report the
@@ -264,7 +269,9 @@ the app's working folder separately. Do not install tools or dependencies.
 6. Run Family H after Family G. Check all parts with `part list` and verify a
    normal request before and after. Run any Compose try (H05) last. With a
    browser-only frontend, inspect the copied call sites for status checks,
-   errors and timeouts and report what was “found by reading.”
+   errors and timeouts and report what was “found by reading.” For H07 read
+   the production address and origin rules in the copy. Record any skipped
+   scripts from `served` as incomplete coverage.
 
    ```text
    node scripts/break-it.mjs fail <run-id> backend stop --probe http://127.0.0.1:4000/health

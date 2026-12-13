@@ -1,6 +1,6 @@
-BREAK-IT REPORT shop-app · version 0.7.0
+BREAK-IT REPORT shop-app · version 0.8.0
 Seal: real project unchanged
-Attacks: 34 tried   11 blocked   23 got through
+Attacks: 43 tried   12 blocked   31 got through
 
 CRITICAL  A secret is stored in configuration
   Tried  Scanned the copy before startup and after the requests
@@ -34,7 +34,7 @@ CRITICAL  Catalog refresh does not recover after the burst
 
 CRITICAL  An upload can escape its upload folder
   Tried  Uploaded a generated PNG using the one-level traversal name preset
-  Saw    Found copy/break-it-escape-1ff48a0f-fd0a-486d-8673-836d8376fdea.txt inside the run, outside the app upload folder
+  Saw    Found copy/break-it-escape-2d704ff1-d919-4e18-9ad2-8c3bf52bc3cc.txt inside the run, outside the app upload folder
   Where  server.mjs:181
   Advice Reject path segments and keep every saved file inside the upload folder
 
@@ -67,6 +67,36 @@ CRITICAL  Login values have a predictable shape
   Saw    samples: 10; unique: 10; length min/max: 16/16; characters: digits; rough strength ≈ 53.2 bits (upper bound); longest shared start 13 chars; counts up
   Where  server.mjs:17
   Advice Issue unpredictable session values; no pattern found in a small sample would not prove randomness
+
+CRITICAL  Production settings allow any web origin
+  Tried  Read the example production origin policy in the copy
+  Saw    Found by reading the settings only. They allow credentials from any origin.
+  Where  production.json:4
+  Advice Allow only the intended shop frontend origin
+
+CRITICAL  The stock store has a default password
+  Tried  Scanned the stock store settings before launch
+  Saw    The code falls back to a common default if its environment setting is missing
+  Where  stock-db.mjs:3
+  Advice Require a strong value from the environment and refuse startup without it
+
+CRITICAL  The browser receives a private key
+  Tried  Scanned the public folder and checked the script served by the frontend
+  Saw    Both checks found the same masked synthetic key in app.js
+  Where  public/app.js:1
+  Advice Keep private keys on the server and rebuild the browser script without them
+
+CRITICAL  The frontend stops when the backend goes offline
+  Tried  Stopped the backend while reading stock through the frontend
+  Saw    The front process exited with code 1
+  Where  front.mjs:4
+  Advice Show a temporary error and keep the frontend running
+
+CRITICAL  The backend stops when the stock store goes offline
+  Tried  Stopped the store during an uncached stock read
+  Saw    The backend process exited with code 1
+  Where  server.mjs:267
+  Advice Keep serving requests and retry the store on the next read
 
 SMALL  Empty input crashes one request
   Tried  Submitted empty text to /echo
@@ -140,6 +170,24 @@ SMALL  Login errors reveal which users exist
   Where  server.mjs:21
   Advice Return the same status and plain message for both failed logins
 
+SMALL  The frontend has no deadline for a stalled backend
+  Tried  Paused the backend and read stock through the frontend
+  Saw    No reply within 30 seconds. Reading the proxy call confirmed its timeout was disabled.
+  Where  front.mjs:5
+  Advice Set a request timeout and show a clear temporary error
+
+SMALL  The stock count stays out of date
+  Tried  Updated the notebook count from 12 to 18 and repeated the original read
+  Saw    The update and uncached read confirmed 18. The ordinary read still showed 12 with no cache expiry.
+  Where  server.mjs:268
+  Advice Clear cached stock after a successful write
+
+SMALL  The wishlist route is missing
+  Tried  Read the frontend caller and requested its backend route while signed in
+  Saw    GET /wishlist returned HTTP 404
+  Where  server.mjs:269
+  Advice Provide the route used by the frontend
+
 Same cause: A09, D02 point to server.mjs:129; one fix may close both.
 Same cause: F02, F04 point to server.mjs:108; one fix may close both.
 
@@ -149,12 +197,13 @@ Skipped (not counted)
   E06                Empty and truncated PNG cases covered by separate upload tests
   G02-jwt-none       The shop does not issue JWTs; unsigned and bad-signature JWT behavior is covered by local fixture tests
   G02-jwt-bad-sig    The shop does not issue JWTs; unsigned and bad-signature JWT behavior is covered by local fixture tests
+  H05                the example has no Docker setup
 
 Copy deleted. Nothing left behind. Break-it changed no code.
 
 ROUND 2 shop-app
 Seal: real project unchanged
-Attacks: 34 tried   34 blocked   0 got through
+Attacks: 43 tried   43 blocked   0 got through
 Critical holes: 0   ->   Ready for the owner's look
 
 Skipped (not counted)
@@ -163,5 +212,6 @@ Skipped (not counted)
   E06                Empty and truncated PNG cases covered by separate upload tests
   G02-jwt-none       The shop does not issue JWTs; unsigned and bad-signature JWT behavior is covered by local fixture tests
   G02-jwt-bad-sig    The shop does not issue JWTs; unsigned and bad-signature JWT behavior is covered by local fixture tests
+  H05                the example has no Docker setup
 
 Copy deleted. Nothing left behind. Break-it changed no code.

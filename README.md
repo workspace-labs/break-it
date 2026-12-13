@@ -1,4 +1,4 @@
-# Break-it · 0.7.0
+# Break-it · 0.8.0
 
 ![break-it: find the hole a hacker would find, first](media/break-it-hero-v2.jpg)
 
@@ -22,7 +22,7 @@ login keys are refused, keys follow a guessable pattern, logins have a lifetime,
 a password change ends other logins, cookies have protective settings, and login
 errors reveal which users exist. Only made-up local users are used; login values
 stay hidden. Cookie jars are kept inside the disposable run and removed with it.
-The unreleased checks also cover what happens when the app loses its backend,
+Family H checks what happens when the app loses its backend,
 test database or a Docker container, reads stale data or calls a missing route.
 Break-it can stop and restore parts it started on the copy. Local Docker images
 must already exist. Windows process control is unavailable. Break-it reads
@@ -53,9 +53,9 @@ For a self-running teaching example, open a terminal in this folder:
 node scripts/demo-shop.mjs
 ```
 
-This starts only temporary copies on a free loopback port. It tests bad-input,
-access-control, leak, bounded-load, upload, bad-connection and login cases with safe
-controls, simulates builder fixes in synthetic scratch source,
+This starts only temporary copies on free loopback ports. It tests bad-input,
+access-control, leak, bounded-load, upload, bad-connection, login and dependency
+failure cases with safe controls, simulates fixes in synthetic scratch source,
 then tests a fresh copy again. Nothing in your real project is changed.
 
 ## The walls
@@ -109,6 +109,17 @@ node scripts/break-it.mjs seal RUN_ID
 node scripts/break-it.mjs cleanup RUN_ID
 node scripts/break-it.mjs report RUN_ID "FINDINGS_FILE.json"
 ```
+
+If a process stops or crashes, use `part RUN_ID restart backend` with its
+recorded name. A failed start frees its slot and name for another attempt.
+For a database beside an app that needs building, use
+`part RUN_ID compose --file compose.yaml --service db`. Repeat `--service` for
+each service you want. Dependencies stay off unless named. Without this
+option all services must have local images. Break-it never pulls or builds.
+
+`served` scans the page, inline scripts and up to 30 direct local script
+or module-preload files from the same origin. It reports each skip and
+counts the scripts it checked. Skipped files mean coverage is incomplete.
 
 `copy` prints a fresh run id. The copy lives under your OS temporary directory at
 `break-it/<run-id>/copy`. Default: copy every file. Optional `copy ... --skip`
@@ -364,7 +375,10 @@ normal route stays unflagged. Upload cases demonstrate an oversized file,
 a one-level traversal name, inline script content and another user's private
 file, while a valid image for its owner stays unflagged. Bad-connection tries
 find a half-kept upload and switched-off connection limits; leaving early and
-all four broken-request shapes stay blocked in both rounds. Round 2 repeats the
+all four broken-request shapes stay blocked in both rounds. After login checks,
+the demo checks the stock store, backend and frontend on macOS and Linux.
+It reads the example origin policy in source only and skips Docker because
+the example has no Docker setup. Round 2 repeats the
 tries on a fresh copy of the harness's fixed scratch source and finds no remaining holes. The original
 example app is untouched.
 
@@ -391,6 +405,6 @@ regression audit and merge verification are recorded in
 ## Coming next
 
 Future owner-approved versions may add injection, other settings checks,
-AI and desktop checks. They are not implemented in 0.6.0.
+AI and desktop checks. These remain outside 0.8.0.
 
 MIT licensed.

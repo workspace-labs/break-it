@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## [0.8.0] - 2026-12-13
+
+- Fix round 1 — show skipped scripts and earlier exits, keep short log values
+  readable and weak settings hidden, report lost supervisors, block wrapper
+  launchers and show each timeout caveat once. Recover from failed starts and
+  crashes in the same run, select local Compose services and demonstrate
+  parts and leak checks in both shop rounds.
 
 - Add run-owned process and local Compose lifecycle checks, bounded failure
   probes, and masked evidence for browser-exposed credentials and weak settings.

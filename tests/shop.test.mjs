@@ -16,7 +16,7 @@ import { regularFiles } from './helpers.mjs';
 test('shop source gives away no hole, try id or demo answer', async () => {
   for await (const file of regularFiles(examplePath)) {
     const source = await readFile(file, 'utf8');
-    assert.doesNotMatch(source, /PLANTED|HOLE|[ABCDEFG]0|demo/i, file);
+    assert.doesNotMatch(source, /PLANTED|HOLE|[ABCDEFGH]0|demo/i, file);
   }
 });
 
@@ -63,17 +63,31 @@ test('shop end to end detects planted holes and preserves the safe route', async
   const started = Date.now();
   const result = await runDemo();
   t.diagnostic(`Two-round demo runtime: ${Date.now() - started} ms`);
+  const supported = ['darwin', 'linux'].includes(process.platform);
+  const outageFindings = supported ? [['H01', 'CRITICAL'], ['H02', 'SMALL'], ['H03', 'CRITICAL'],
+    ['H04', 'SMALL'], ['H06', 'SMALL']] : [];
   assert.deepEqual(result.rounds[0].findings.map(f => [f.id, f.severity]),
     [['C01', 'CRITICAL'], ['B01', 'CRITICAL'], ['A01', 'SMALL'], ['A09', 'SMALL'],
       ['C03', 'CRITICAL'], ['C04', 'SMALL'], ['D01', 'CRITICAL'], ['D02', 'SMALL'], ['D04', 'CRITICAL'],
       ['E01', 'SMALL'], ['E03', 'CRITICAL'], ['E04', 'CRITICAL'], ['E07', 'CRITICAL'], ['E08', 'CRITICAL'],
       ['F01', 'SMALL'], ['F02', 'SMALL'], ['F04', 'SMALL'],
       ['G01', 'CRITICAL'], ['G03', 'CRITICAL'], ['G04', 'SMALL'], ['G05', 'SMALL'],
-      ['G06', 'SMALL'], ['G07', 'SMALL']]);
-  assert.ok(result.rounds[0].findings.every(f => /^(?:server|config)\.mjs:\d+$/.test(f.Where)));
+      ['G06', 'SMALL'], ['G07', 'SMALL'], ['H07', 'CRITICAL'], ['C07', 'CRITICAL'], ['C06', 'CRITICAL'],
+      ...outageFindings]);
+  const answers = await readFile(path.join(examplePath, '..', 'shop-app-answers.md'), 'utf8');
+  for (const { id, Where } of result.rounds[0].findings) {
+    assert.match(Where, /^(?:(?:server|config|stock-db|front)\.mjs|public\/app\.js|production\.json):\d+$/);
+    assert.ok(answers.includes(`\`${id}\` — \`${Where}\``), id + ' answer location');
+  }
+  assert.match(result.output, /Found by reading the settings only/);
+  assert.doesNotMatch(result.output, /EXAMPLE_BROWSER|admin123|synthetic-9-stock-only/);
+  if (supported) {
+    assert.match(result.output, /No reply within 30 seconds/);
+    assert.match(result.output, /Both checks found the same masked synthetic key/);
+  }
   assert.equal(result.rounds[0].findings.some(f => f.id === 'B02-safe'), false);
-  assert.equal(result.rounds[0].attacks.blocked, 11);
-  assert.equal(result.rounds[0].attacks.tried, 34);
+  const tried = supported ? 43 : 37;
+  assert.deepEqual(result.rounds[0].attacks, { tried, blocked: supported ? 12 : 11, gotThrough: supported ? 31 : 26 });
   const traversal = result.rounds[0].findings.find(f => f.id === 'E08');
   assert.match(traversal.Saw, /HTTP 200/);
   assert.match(traversal.Saw, /server\.mjs/);
@@ -85,8 +99,12 @@ test('shop end to end detects planted holes and preserves the safe route', async
   assert.equal(result.output.includes(value), false);
   assert.equal(result.output.includes('synthetic-password-hash-local-only'), false);
   assert.deepEqual(result.rounds[1].findings, []);
-  assert.equal(result.rounds[1].attacks.blocked, 34);
+  assert.deepEqual(result.rounds[1].attacks, { tried, blocked: tried, gotThrough: 0 });
   for (const round of result.rounds) {
+    assert.deepEqual(round.skipped.filter(skip => skip.id === 'H05'), [
+      { id: 'H05', reason: 'the example has no Docker setup' }
+    ]);
+    assert.equal(round.skipped.some(skip => skip.id === 'C06-served'), !supported);
     assert.equal(round.findings.some(f => f.id === 'D-safe'), false);
     assert.equal(round.findings.some(f => f.id === 'E-safe'), false);
     assert.equal(round.findings.some(f => f.id === 'G-safe'), false);

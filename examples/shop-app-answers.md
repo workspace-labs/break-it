@@ -1,11 +1,9 @@
 # Shop app answer key
 
-The separate resilience fixtures exercise lost backend and datastore
-connections, a backend pause, stale stock, and a missing wishlist route.
-They read browser assets and scan settings using synthetic values. The repaired
-fixture serves fresh stock, answers with an error during an outage and recovers
-after the dependency returns. H05 is outside the shop fixture because the
-example has no Docker setup. The existing demo report covers A–G.
+Each round checks the single-process shop first, then starts a stock store,
+backend and frontend from the same sealed copy on macOS and Linux. The demo
+compares an ordinary stock read and the list of running parts before and
+after the failure checks. Together these form one extra safe control.
 
 This key belongs to the synthetic teaching harness and its tests. It stays outside
 `shop-app/`, so copying that app does not reveal the expected findings. The
@@ -81,7 +79,7 @@ fresh sealed copy for round 2. The catalog repair releases each completed job;
 the login repair returns HTTP 429 after five wrong attempts. The load bursts
 each use eight requests, concurrency two, and the one final health probe. Family D
 assertions depend on retained-job counts rather than latency or scheduling.
-Family F separately observes short app time limits before our one-second cap. Break-it itself never fixes an app. The thirty-four
+Family F separately observes short app time limits before our one-second cap. Break-it itself never fixes an app. The thirty-four A–G
 logical tries are the original four, C01/C03/C04, the placeholder control,
 D01/D02/D04, the catalog load safe control, E01/E03/E04/E07/E08, and the normal-PNG
 upload/read-back safe control, plus the eight Family F connections and G01–G07 with the login/session safe control. The network
@@ -115,7 +113,7 @@ These five blocked tries prove this family does not turn expected disconnects
 or malformed-request refusals into findings. Only the throwaway copy is used.
 
 
-Family G runs last because logout and password changes alter session state. A09
+Family G runs before the process restarts in H because those end sessions. A09
 uses synthetic user B; G03 uses synthetic user A. Login budgets are combined per
 user when families share one, and any 429 stops further logins for that user.
 The G03 batch is ten sequential logins; no sampled values enter reports. Safe
@@ -136,7 +134,34 @@ The shop does not issue JWTs, so both JWT forge kinds are inapplicable here; loc
 JWT fixture servers separately prove acceptance and refusal of unsigned/bad-signature
 values. No JWT payload is changed. Cookie and bearer carry the same session value.
 
-The regenerated result is **34 tried / 11 blocked / 23 findings** in round 1,
-then **34 / 34 / 0** in round 2. The original A–F findings and blocked tries retain
-their outcomes; G01/G03/G04/G05/G06/G07 add six findings, while G02 and G-safe are
-blocked controls. The report contains only statuses, shape, flags and patterns.
+## Browser, settings and dependency checks
+
+- `C06` — `public/app.js:1` — The browser receives the same synthetic key
+  that the file scan found. The second copy omits the assignment.
+- `C07` — `stock-db.mjs:3` — A common password is the fallback in code.
+  The second copy requires the environment value supplied in both rounds.
+- `H01` — `front.mjs:4` — Losing the backend stops the frontend. The
+  harness restarts it in the same run. With `survivesBackendLoss` enabled,
+  the frontend returns 502 and recovers when the backend returns.
+- `H02` — `front.mjs:5` — The paused backend leaves a request unanswered
+  for 30 seconds. Reading the call confirms the missing timeout. The second
+  copy uses `proxyTimeout` to return 504 after three seconds.
+- `H03` — `server.mjs:267` — An uncached read with the store stopped
+  ends the backend process. With `survivesDatabaseLoss` enabled it reports
+  503 and reconnects without needing a restart.
+- `H04` — `server.mjs:268` — The ordinary read still shows 12 after a
+  write and an uncached read confirm 18. The second copy enables `freshStock`
+  to clear the cached value on update.
+- `H05` is skipped in both rounds because the example has no Docker setup.
+- `H06` — `server.mjs:269` — The wishlist request returns 404 until
+  `wishlistRoute` is enabled.
+- `H07` — `production.json:4` — Reading the example settings shows that
+  any origin is allowed with credentials. The second copy lists only the
+  intended frontend. This is a source check only. The localhost shop never
+  applies this illustrative production policy.
+
+The generated report shows **43 tried / 12 blocked / 31 findings** in round 1
+and **43 tried / 43 blocked / 0 findings** in round 2. The original 34 tries
+keep their outcomes. The two leak checks and six dependency and settings
+checks add eight findings in round 1. The stock and process control passes
+in both rounds. Skips are outside the totals.

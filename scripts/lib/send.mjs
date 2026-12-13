@@ -14,6 +14,25 @@ const bodyLimit = 64 * 1024;
 const outputLimit = 2 * 1024;
 const assetLimit = 10 * 1024 * 1024;
 
+// Teaching demo only. Reserve distinct ephemeral loopback ports together. These listeners never
+// make requests. All shop traffic still uses the CLI's guarded transport.
+export async function shopPorts() {
+  const sockets = [];
+  try {
+    for (let i = 0; i < 3; i++) {
+      const socket = net.createServer(connection => connection.destroy());
+      sockets.push(socket);
+      await new Promise((resolve, reject) => {
+        socket.once('error', reject);
+        socket.listen(0, '127.0.0.1', resolve);
+      });
+    }
+    return sockets.map(socket => socket.address().port);
+  } finally {
+    await Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve))));
+  }
+}
+
 // Only bearer values belong in this display scope. A short unrelated cookie
 // value must not rewrite ordinary flag names or values such as SameSite=Lax.
 const bearerValues = new Set();

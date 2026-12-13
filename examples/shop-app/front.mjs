@@ -41,7 +41,8 @@ const server = http.createServer(async (request, response) => {
   const signal = proxyTimeout ? AbortSignal.timeout(3000) : undefined;
   try {
     const result = await fetch(target, { method: request.method, body, signal, redirect: 'manual',
-      headers: { ...(request.headers.cookie ? { Cookie: request.headers.cookie } : {}),
+      // A connection pooled before a long pause can expire before the backend resumes.
+      headers: { Connection: 'close', ...(request.headers.cookie ? { Cookie: request.headers.cookie } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) } });
     const payload = await result.text();
     response.writeHead(result.status, { 'Content-Type': result.headers.get('Content-Type') ?? 'text/plain' });

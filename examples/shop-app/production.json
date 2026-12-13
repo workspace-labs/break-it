@@ -1,0 +1,5 @@
+{
+  "frontendOrigin": "https://shop.example.invalid",
+  "allowCredentials": true,
+  "allowedOrigins": "any"
+}
