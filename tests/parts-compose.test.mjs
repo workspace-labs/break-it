@@ -7,6 +7,7 @@ import { cli, project as scratchProject } from './helpers.mjs';
 import { copyProject } from '../scripts/lib/copy.mjs';
 import { runPath } from '../scripts/lib/runs.mjs';
 import { removeRun } from '../scripts/lib/cleanup.mjs';
+import { checkComposeSource } from '../scripts/lib/compose-source.mjs';
 import { changeContainer, composeProbePorts, containerLog, containerStatuses, startCompose, stopCompose } from '../scripts/lib/compose-parts.mjs';
 
 const runId = 'a1234567-0123-4567-8901-234567890abc';
@@ -301,6 +302,21 @@ test('Compose service selection keeps the existing isolation checks', { skip: pr
       await assert.rejects(startCompose(context, 'compose.yaml', ['--service', 'db']), expected);
       assert.ok((await calls()).every(args => !args.includes('up')));
     });
+  }
+});
+
+test('Compose ignores file-loading words only in full-line and trailing comments', () => {
+  checkComposeSource('# we include redis later\nservices:\n  db:\n    image: local\n');
+  checkComposeSource('\uFEFF# include later\nservices:\n  db:\n    image: local\n');
+  assert.throws(() => checkComposeSource('\uFEFF"x # include": local'), /unsupported file-loading/);
+  checkComposeSource('services:\r\n  # extends example\r\n  db:\r\n    image: "x # y"\t# label_file later');
+  checkComposeSource("image: 'it''s # local' # include\ncommand: \"x \\\" # y\" # extends");
+  for (const word of ['include', 'extends', 'label_file']) {
+    for (const line of [word + ': other # comment', 'image: "x # ' + word + '"',
+      "image: 'x # " + word + "'", 'image: x#' + word, 'image: "x\n  # ' + word + '"',
+      'command: |\n  # ' + word, 'command: >-\n  echo x # ' + word]) {
+      assert.throws(() => checkComposeSource(line), /unsupported file-loading/, line);
+    }
   }
 });
 

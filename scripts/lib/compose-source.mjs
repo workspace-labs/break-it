@@ -5,15 +5,23 @@ function refuse() {
 }
 
 const commandKey = /^(?:test|command|entrypoint)$/;
+const fileLoader = /\b(?:include|extends|label_file)\b/;
 const quoted = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/y;
 
 export function checkComposeSource(source) {
-  if (/\b(?:include|extends|label_file)\b/.test(source)) refuse();
-  if (!/[\\!]/.test(source)) return;
+  if (!fileLoader.test(source) && !/[\\!]/.test(source)) return;
   let listIndent;
-  for (const line of source.split(/\r\n?|[\n\u0085\u2028\u2029]/)) {
-    const indent = line.search(/\S/);
-    if (indent === -1 || line[indent] === '#') continue;
+  let blockIndent;
+  for (const line of source.replace(/^\uFEFF/, '').split(/\r\n?|[\n\u0085\u2028\u2029]/)) {
+    const indent = line.search(/[^ \t]/);
+    if (indent === -1) continue;
+    // In a literal or folded block even an indented "# ..." can be data.
+    if (blockIndent !== undefined) {
+      if (indent <= blockIndent) blockIndent = undefined;
+      else if (fileLoader.test(line)) refuse();
+    }
+    if (line[indent] === '#') continue;
+    let comment = line.length;
     const listItem = listIndent !== undefined && indent > listIndent && /^-\s/.test(line.slice(indent));
     if (!listItem) listIndent = undefined;
     let command = listItem;
@@ -21,7 +29,10 @@ export function checkComposeSource(source) {
     let start = indent;
     for (let i = indent; i < line.length; i++) {
       const char = line[i];
-      if (char === '#' && (i === indent || /\s/.test(line[i - 1]))) break;
+      if (char === '#' && /[ \t]/.test(line[i - 1])) {
+        comment = i;
+        break;
+      }
       if (char === '\\') refuse();
       const boundary = i === indent || /[\s[\]{},:?-]/.test(line[i - 1]);
       if (boundary && char === '!') refuse();
@@ -51,5 +62,9 @@ export function checkComposeSource(source) {
         start = i + 1;
       }
     }
+    // Keep quoted text in the check. Only the scanner can identify a comment.
+    const content = line.slice(0, comment);
+    if (fileLoader.test(content)) refuse();
+    if (blockIndent === undefined && /(?:^|[ \t])[|>][1-9+-]*[ \t]*$/.test(content)) blockIndent = indent;
   }
 }
