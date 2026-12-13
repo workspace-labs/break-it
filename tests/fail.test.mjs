@@ -24,7 +24,8 @@ function trial(options = {}) {
           if (options.restoreError) throw new Error('recorded process exited');
           return 'started again (pid 123)';
         },
-        statuses: async () => [{ name: 'front', status: count >= 2 ? 'exited' : 'running', code: 7 }],
+        statuses: async () => [{ name: 'front', status: count >= 2 ? 'exited' : 'running', code: 7 },
+          ...options.earlier ?? []],
       },
       probe: async deadline => {
         count++;
@@ -83,6 +84,23 @@ test('fail reports elapsed times, the first during reply, recovery and another p
     'after: answered 200 after 0.000 s',
     'other parts: front EXITED (code 7) at t+0.000 s',
   ]);
+});
+
+test('only new exits are timed, even when the earlier failure has the same code', async () => {
+  const h = trial({ earlier: [{ name: 'old', status: 'exited', code: 7 }] });
+  await h.run();
+  const lines = h.lines.join('\n');
+  assert.match(lines, /front EXITED \(code 7\) at t\+\d+\.\d+ s/);
+  assert.equal(lines.match(/old already exited before the try/g)?.length, 1);
+  assert.doesNotMatch(lines, /old EXITED/);
+});
+
+test('the first limit can be the recovery limit and is explained only once', async () => {
+  const h = trial({ respond: count => ({ status: count === 1 ? 200 : 503 }) });
+  await h.run();
+  const after = h.lines.find(line => line.startsWith('after:'));
+  assert.match(after, /did not answer within 2 s .*not proof the app never answers/);
+  assert.equal(after.match(/break-it's limit/g)?.length, 1);
 });
 
 test('fail states probe limits and remains within 120 probes with a full queue', async () => {

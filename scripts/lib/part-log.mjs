@@ -1,14 +1,49 @@
 import { constants, closeSync, fstatSync, openSync, writeSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { StringDecoder } from 'node:string_decoder';
-import { redactSecrets } from './leaks.mjs';
+import { redactSecrets, sensitiveName } from './leaks.mjs';
 import { maskLoginValues } from './login-values.mjs';
 
 const logLimit = 5 * 1024 * 1024;
 const displayLimit = 4096;
 
 function uniqueValues(args, env) {
-  return [...new Set([...args, ...Object.values(env)].filter(Boolean))];
+  const values = new Set();
+  for (const [name, value] of Object.entries(env)) {
+    if (value && (sensitiveName(name) || Array.from(value).length >= 8)) values.add(value);
+  }
+  for (const arg of args) {
+    if (Array.from(arg).length >= 8) values.add(arg);
+    const assigned = /^--?[^=]+=(.+)$/s.exec(arg);
+    if (assigned && Array.from(assigned[1]).length >= 8) values.add(assigned[1]);
+  }
+  return [...values].sort((a, b) => b.length - a.length);
+}
+
+// Literal matching avoids treating command arguments as regular expressions.
+// At a stream boundary retain the previous character and one lookahead.
+const endsWord = /[\p{L}\p{N}\p{M}_]$/u;
+const startsWord = /^[\p{L}\p{N}\p{M}_]/u;
+function maskTokens(text, values, end = text.length, previous = '') {
+  let position = 0;
+  let output = '';
+  while (position < end) {
+    let at = end;
+    let length = 0;
+    for (const value of values) {
+      for (let i = text.indexOf(value, position); i >= 0 && i < at; i = text.indexOf(value, i + 1)) {
+        const left = i ? text.slice(Math.max(0, i - 2), i) : previous;
+        if (endsWord.test(left) || startsWord.test(text.slice(i + value.length, i + value.length + 2))) continue;
+        at = i;
+        length = value.length;
+        break;
+      }
+    }
+    output += text.slice(position, at);
+    if (length) output += '••••';
+    position = at + length;
+  }
+  return { output, position };
 }
 
 export function openPartLog(file, { args, env }) {
@@ -22,7 +57,8 @@ export function openPartLog(file, { args, env }) {
   let bytes = info.size;
   let unavailable = false;
   const values = uniqueValues(args, env);
-  const longest = values.reduce((length, value) => Math.max(length, value.length), 1);
+  const longest = values[0]?.length ?? 0;
+  const multiline = values.some(value => value.includes('\n'));
 
   function write(text) {
     const buffer = Buffer.from(text);
@@ -40,25 +76,16 @@ export function openPartLog(file, { args, env }) {
   function capture(stream) {
     const decoder = new StringDecoder('utf8');
     let pending = '';
+    let previous = '';
     // Preserve enough context to match a known value split across chunks.
     function drain(final) {
-      const safeEnd = final ? pending.length : Math.max(0, pending.length - longest + 1);
-      let position = 0;
-      let output = '';
-      while (position < safeEnd) {
-        let at = safeEnd;
-        let length = 0;
-        for (const value of values) {
-          const index = pending.indexOf(value, position);
-          if (index >= 0 && (index < at || index === at && length && value.length > length)) {
-            at = index;
-            length = value.length;
-          }
-        }
-        output += pending.slice(position, at);
-        if (length) output += '••••';
-        position = at + length;
-      }
+      // Complete lines can be read while the process is still running.
+      let safeEnd = final ? pending.length :
+        Math.max(pending.length - longest, multiline ? 0 : pending.lastIndexOf('\n') + 1);
+      if (safeEnd > 0 && /[\uD800-\uDBFF]/.test(pending[safeEnd - 1])) safeEnd--;
+      if (safeEnd <= 0) return;
+      const { output, position } = maskTokens(pending, values, safeEnd, previous);
+      previous = pending.slice(Math.max(0, position - 2), position);
       pending = pending.slice(position);
       write(output);
     }
@@ -89,7 +116,7 @@ export async function readPartLog(file, record) {
     let text = new StringDecoder('utf8').write(buffer.subarray(0, bytesRead));
     // Do not report a leading partial value without its context.
     if (start) text = text.includes('\n') ? text.slice(text.indexOf('\n') + 1) : '';
-    for (const value of uniqueValues(record.args, record.env)) text = text.replaceAll(value, '••••');
+    text = maskTokens(text, uniqueValues(record.args, record.env)).output;
     text = redactSecrets(maskLoginValues(text), { minimumLength: 1 })
       .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
     const note = info.size === logLimit ? '(log capped)' : '';

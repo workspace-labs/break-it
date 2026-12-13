@@ -67,13 +67,12 @@ export async function exerciseFailure(name, kind, options, { control, probe, wri
     limitShown = true;
     return limitNote;
   };
-  const inspect = async stamp => {
+  const inspect = async (stamp, baseline) => {
     const current = await control.statuses();
     for (const part of current) {
       if (part.name === name) continue;
-      const observed = last.get(part.name);
-      if (part.status === 'exited' && observed?.status === 'exited') continue;
-      last.set(part.name, { ...part, stamp });
+      if (last.get(part.name)?.status === 'exited') continue;
+      last.set(part.name, { ...part, stamp, baseline });
     }
   };
   const attempt = async (deadline, requestSignal = signal) => {
@@ -88,7 +87,8 @@ export async function exerciseFailure(name, kind, options, { control, probe, wri
       failure = probeFailure(error, deadline);
     }
     const finished = now();
-    await inspect(finished - start);
+    // The first probe finishes (including this snapshot) before apply().
+    await inspect(finished - start, probes === 1);
     requestSignal?.throwIfAborted();
     return { response, failure, began, finished };
   };
@@ -167,7 +167,7 @@ export async function exerciseFailure(name, kind, options, { control, probe, wri
       }
     }
     write(recovered ? `after: answered ${recovered.response.status} after ${elapsedText(recovered.finished - restoredAt)} s` :
-      `after: did not answer within ${options.recover} s (break-it's limit)${limit()}`);
+      `after: did not answer within ${options.recover} s${limit() || " (break-it's limit)"}`);
     if (queued.length) {
       const results = await Promise.all(queued);
       const error = results.find(result => result.error)?.error;
@@ -179,9 +179,11 @@ export async function exerciseFailure(name, kind, options, { control, probe, wri
     await Promise.all(queued);
   }
   if (last.size) {
-    write('other parts: ' + [...last].map(([part, evidence]) => evidence.status === 'exited' ?
-      `${part} EXITED (code ${evidence.code ?? 'unknown'}) at t+${elapsedText(evidence.stamp)} s` :
-      `${part} ${evidence.status}`).join(' · '));
+    write('other parts: ' + [...last].map(([part, evidence]) => {
+      if (evidence.status !== 'exited') return `${part} ${evidence.status}`;
+      if (evidence.baseline) return `${part} already exited before the try`;
+      return `${part} EXITED (code ${evidence.code ?? 'unknown'}) at t+${elapsedText(evidence.stamp)} s`;
+    }).join(' · '));
   }
 }
 
