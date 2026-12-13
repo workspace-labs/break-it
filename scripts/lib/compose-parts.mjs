@@ -3,7 +3,8 @@ import { lstat, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { runDocker } from './parts.mjs';
+import { checkComposeSource } from './compose-source.mjs';
+import { discardFailedStarts, runDocker } from './parts.mjs';
 import { redactSecrets, safeLabel } from './leaks.mjs';
 import { maskLoginValues } from './login-values.mjs';
 
@@ -123,8 +124,54 @@ function labelObject(raw) {
   return raw ?? {};
 }
 
+function serviceNames(args) {
+  const names = new Set();
+  for (let i = 0; i < args.length; i += 2) {
+    const name = args[i + 1];
+    if (args[i] !== '--service' || !namePattern.test(name ?? '') || name === 'all' || names.has(name)) {
+      refuse('use --service <name> once per selected Compose service.');
+    }
+    names.add(name);
+  }
+  return [...names];
+}
+
+// Save only the selected, normalized model. A dependency omitted from up
+// must stay absent on later recreate and down operations too.
+function selectServices(config, names) {
+  const used = { networks: new Set(), volumes: new Set(), configs: new Set(), secrets: new Set() };
+  config.services = Object.fromEntries(names.map(name => {
+    if (!Object.hasOwn(config.services ?? {}, name)) refuse('unknown Compose service.');
+    const service = config.services[name];
+    delete service.depends_on;
+    const networks = Object.keys(service.networks ?? {});
+    if (!networks.length) {
+      // Keep the implicit default network under the same label and collision
+      // checks even if the normalized service omits its network declaration.
+      config.networks ??= {};
+      config.networks.default ??= { name: `${config.name}_default` };
+      networks.push('default');
+    }
+    for (const network of networks) used.networks.add(network);
+    for (const mount of service.volumes ?? []) {
+      if (mount.type === 'volume' && mount.source) used.volumes.add(mount.source);
+    }
+    for (const kind of ['configs', 'secrets']) {
+      for (const item of service[kind] ?? []) used[kind].add(typeof item === 'string' ? item : item.source);
+    }
+    return [name, service];
+  }));
+  for (const [kind, keys] of entries(used)) {
+    for (const key of keys) {
+      if (!Object.hasOwn(config[kind] ?? {}, key)) refuse('could not verify a selected Compose resource.');
+    }
+    if (config[kind]) config[kind] = Object.fromEntries(entries(config[kind]).filter(([key]) => keys.has(key)));
+  }
+}
+
 async function verifiedConfig(context, config, project) {
   const services = entries(config?.services);
+  discardFailedStarts(context, Object.keys(config?.services ?? {}));
   const discoveredNames = Object.keys(context.state.processes);
   if (config?.name !== project || services.length === 0 || services.length + discoveredNames.length > 6) {
     refuse('Compose must contain one to six named parts total for this run.');
@@ -244,21 +291,21 @@ async function currentCompose(context, { verifyFile = false } = {}) {
   return { record, command, snapshot };
 }
 
-export async function startCompose(context, input) {
+export async function startCompose(context, input, args = []) {
+  const selected = serviceNames(args);
   if (context.state.compose) refuse('this run already has a Compose file.');
   if (typeof input !== 'string' || path.isAbsolute(input)) refuse('Compose file must be relative to the copy.');
   const file = await insideCopy(context.copy, input, 'file', 'Compose file is outside the copy or is not a regular file.');
   if ((await stat(file)).size > 1024 * 1024) refuse('Compose file is over 1 MiB.');
   const original = await readFile(file, 'utf8');
-  // Config parsing can read references before returning the normalized model.
-  // Disallow reader directives and YAML escapes that could conceal their keys.
-  if (/\b(?:include|extends|label_file)\b|\\|!/.test(original)) refuse('Compose file uses an unsupported file-loading directive or escape.');
+  checkComposeSource(original);
   const project = `breakit-${context.runId.slice(0, 8)}`;
   const endpoint = await localEndpoint();
   const command = docker(context, endpoint);
   const record = { project, endpoint, projectDir: path.dirname(file), engine: await engineId(command), containers: {}, pending: true };
   const config = parseJson(await command([...composeArgs(record, '-'), '--profile', '*', 'config', '--format', 'json', '--no-env-resolution'],
     'Docker could not validate the Compose file. Its output was hidden.', { input: original }));
+  if (selected.length) selectServices(config, selected);
   const { notes, resources, services } = await verifiedConfig(context, config, project);
   Object.assign(record, { resources, services });
   await inventory(command, context, record, 'empty');
@@ -273,7 +320,8 @@ export async function startCompose(context, input) {
   record.fingerprint = digest(contents);
   context.state.compose = record;
   await context.save();
-  await command([...composeArgs(record, snapshot), ...upFlags], 'Compose did not start. The run was kept for cleanup.');
+  const only = selected.length ? ['--no-deps', '--', ...selected] : [];
+  await command([...composeArgs(record, snapshot), ...upFlags, ...only], 'Compose did not start. The run was kept for cleanup.');
   await refreshContainers(context, record, command, snapshot);
   if (Object.keys(record.containers).length !== services.length) refuse('Compose did not create every service. The run was kept for cleanup.');
   record.pending = false;

@@ -3,6 +3,10 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { cli, project as scratchProject } from './helpers.mjs';
+import { copyProject } from '../scripts/lib/copy.mjs';
+import { runPath } from '../scripts/lib/runs.mjs';
+import { removeRun } from '../scripts/lib/cleanup.mjs';
 import { changeContainer, composeProbePorts, containerLog, containerStatuses, startCompose, stopCompose } from '../scripts/lib/compose-parts.mjs';
 
 const runId = 'a1234567-0123-4567-8901-234567890abc';
@@ -21,6 +25,8 @@ fs.appendFileSync('calls.ndjson', JSON.stringify(args) + '\n');
 if (args[0] !== '--host' || !/^(?:unix:\/\/|npipe:\/\/)/.test(args[1]) || process.env.DOCKER_HOST || process.env.DOCKER_CONTEXT) process.exit(91);
 const command = args.slice(2);
 let output = '';
+const ids = [state.id, state.cache?.id].filter(Boolean).join('\n');
+const current = state.cache && command.at(-1) === state.cache.id ? state.cache : state;
 function writeState() { fs.writeFileSync('stub.json', JSON.stringify(state)); }
 if (command[0] === 'info') {
   if (state.offline) { console.error('Cannot connect to the Docker daemon'); process.exit(1); }
@@ -34,16 +40,19 @@ if (command[0] === 'info') {
     const manifest = JSON.parse(fs.readFileSync(command[command.indexOf('-f') + 1], 'utf8'));
     state.id = command.includes('--force-recreate') ? '${nextId}' : '${firstId}';
     state.labels = { ...manifest.services.db.labels, 'com.docker.compose.project': manifest.name, 'com.docker.compose.service': 'db' };
+    if (manifest.services.cache) state.cache = { id: 'c'.repeat(64), labels: { ...manifest.services.cache.labels,
+      'com.docker.compose.project': manifest.name, 'com.docker.compose.service': 'cache' } };
     state.running = true;
     writeState();
     if (state.failUp) { console.error('synthetic private error'); process.exit(1); }
-  } else if (command.includes('ps')) output = state.id || '';
+  } else if (command.includes('ps')) output = ids;
   else if (command.includes('down')) {
     state.id = null;
+    delete state.cache;
     writeState();
   } else process.exit(92);
-} else if (command[0] === 'container' && command[1] === 'ls') output = state.id || '';
-else if (command[0] === 'inspect') output = JSON.stringify({ Id: state.id, Config: { Labels: state.labels },
+} else if (command[0] === 'container' && command[1] === 'ls') output = ids;
+else if (command[0] === 'inspect') output = JSON.stringify({ Id: current.id, Config: { Labels: current.labels },
   State: { Running: state.running, Paused: state.paused, ExitCode: state.running ? 0 : 3 },
   NetworkSettings: { Ports: { '80/tcp': [{ HostIp: '127.0.0.1', HostPort: '48881' },
     { HostIp: '192.0.2.11', HostPort: '48882' }, { HostIp: '::', HostPort: '48883' }] } } });
@@ -199,4 +208,115 @@ test('Compose validates and restores only this run’s local resources with a Do
     finally { process.env.PATH = priorPath; }
     assert.deepEqual(await calls(), []);
   });
+});
+
+test('Compose selection starts only named services from a mixed project', { skip: process.platform === 'win32' }, async t => {
+  await stubPath(t);
+  const { context, calls } = await fixture(t, ({ config }) => {
+    config.services.app = { build: { context: '.' } };
+    config.services.db.depends_on = { app: { condition: 'service_started' } };
+    config.services.db.volumes = [{ type: 'volume', source: 'stock', target: '/data' }];
+    config.volumes.other = { external: true };
+  });
+  await writeFile(path.join(context.copy, 'compose.yaml'), [
+    'services:', '  app:', '    build: .', '  db:', '    image: fixture-local # Important!',
+    '    depends_on: [app]', '    volumes: ["stock:/data"]', '    healthcheck:',
+    '      test: ["CMD-SHELL", "echo \\"Hello!\\""]', 'volumes:', '  stock:', '  other:', '    external: true',
+  ].join('\n'));
+  await assert.rejects(startCompose(context, 'compose.yaml'), /fixed image/);
+  await assert.rejects(startCompose(context, 'compose.yaml', ['--service', 'app']), /fixed image/);
+  await assert.rejects(startCompose(context, 'compose.yaml', ['--service', 'absent']), /unknown Compose service/);
+  await assert.rejects(startCompose(context, 'compose.yaml', ['--service']), /--service/);
+  assert.ok((await calls()).every(args => !args.includes('up')));
+  await startCompose(context, 'compose.yaml', ['--service', 'db']);
+  const snapshot = JSON.parse(await readFile(path.join(context.dir, 'compose-run.json'), 'utf8'));
+  assert.deepEqual(Object.keys(snapshot.services), ['db']);
+  assert.equal(snapshot.services.db.depends_on, undefined);
+  assert.equal(snapshot.services.db.pull_policy, 'never');
+  assert.deepEqual(Object.keys(snapshot.volumes), ['stock']);
+  assert.equal(snapshot.volumes.stock.labels['local.break-it.run'], runId);
+  assert.deepEqual(context.state.compose.services, ['db']);
+  assert.equal((await changeContainer(context, 'db', 'recreate')).id, nextId);
+  assert.deepEqual(await stopCompose(context), ['part db stopped']);
+  const rows = await calls();
+  assert.deepEqual(rows.filter(args => args.includes('image')).map(args => args.at(-1)), ['fixture-local']);
+  const up = rows.filter(args => args.includes('up')).map(args => args.slice(args.indexOf('up')));
+  assert.deepEqual(up, [
+    ['up', '-d', '--pull', 'never', '--no-build', '--no-deps', '--', 'db'],
+    ['up', '-d', '--pull', 'never', '--no-build', '--force-recreate', '--no-deps', '--', 'db'],
+  ]);
+});
+
+test('part compose accepts repeated --service and cleans up only registered parts', { skip: process.platform === 'win32' }, async t => {
+  await stubPath(t);
+  const source = await scratchProject(t);
+  await writeFile(path.join(source, 'compose.yaml'), 'services:\n  app: {build: .}\n  db: {image: db-local}\n  cache: {image: cache-local}\n');
+  const id = await copyProject(source);
+  const dir = await runPath(id);
+  let cleaned = false;
+  try {
+    const name = 'breakit-' + id.slice(0, 8);
+    await writeFile(path.join(dir, 'stub.json'), JSON.stringify({ config: { name,
+      services: { app: { build: '.' }, db: { image: 'db-local' }, cache: { image: 'cache-local' } } } }));
+    const started = cli('part', id, 'compose', '--file', 'compose.yaml', '--service', 'db', '--service', 'cache');
+    assert.equal(started.status, 0, started.stderr);
+    assert.match(started.stdout, /part db started/);
+    assert.match(started.stdout, /part cache started/);
+    assert.doesNotMatch(started.stdout, /part app/);
+    const snapshot = JSON.parse(await readFile(path.join(dir, 'compose-run.json'), 'utf8'));
+    assert.equal(snapshot.networks.default.labels['local.break-it.run'], id);
+    const rows = (await readFile(path.join(dir, 'calls.ndjson'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(rows.find(args => args.includes('up')).slice(-4), ['--no-deps', '--', 'db', 'cache']);
+    const result = cli('cleanup', id);
+    cleaned = result.status === 0;
+    assert.equal(cleaned, true, result.stderr);
+  } finally {
+    if (cleaned) assert.equal(cli('cleanup', id).status, 0);
+    else await removeRun(id);
+  }
+});
+
+test('Compose service selection keeps the existing isolation checks', { skip: process.platform === 'win32' }, async t => {
+  await stubPath(t);
+  for (const [label, change, expected] of [
+    ['external volume', (db, config) => {
+      config.volumes.stock.external = true;
+      db.volumes = [{ type: 'volume', source: 'stock', target: '/data' }];
+    }, /project-owned/],
+    ['external network', (db, config) => { config.networks.default.external = true; }, /project-owned/],
+    ['Docker socket', db => { db.volumes = [{ type: 'bind', source: '/var/run/docker.sock', target: '/sock' }]; }, /Docker socket/],
+    ['host network', db => { db.network_mode = 'host'; }, /host PID\/network/],
+    ['outside bind', db => { db.volumes = [{ type: 'bind', source: '/', target: '/data' }]; }, /outside the copy/],
+    ['outside env file', db => { db.env_file = [{ path: '/' }]; }, /outside the copy/],
+    ['external secret', (db, config) => {
+      config.secrets = { secret: { external: true } };
+      db.secrets = [{ source: 'secret' }];
+    }, /inside the copy/],
+  ]) {
+    await t.test('refuses ' + label, async child => {
+      const { context, calls } = await fixture(child, ({ config }) => {
+        config.services.app = { build: '.' };
+        change(config.services.db, config);
+      });
+      await assert.rejects(startCompose(context, 'compose.yaml', ['--service', 'db']), expected);
+      assert.ok((await calls()).every(args => !args.includes('up')));
+    });
+  }
+});
+
+test('Compose refuses tags, file loaders and escaped keys or paths before running Docker', { skip: process.platform === 'win32' }, async t => {
+  await stubPath(t);
+  const { context, calls } = await fixture(t);
+  for (const setting of [
+    '!!str image: local', 'image: !override local', 'volumes: [!tag path]', 'extends: base',
+    'include: other.yml', 'label_file: labels', '"im\\u0061ge": local', '"inc\\x6cude": other.yml',
+    'volumes: ["\\x2foutside:/data"]', 'image: "exa\\u006dple"', 'image: "foo # \\u0062ar"',
+    '? "im\\u0061ge"\n    : db-local', 'healthcheck: {test: [ ? "ke\\x79"\n      : value ]}',
+    'healthcheck: {test: ["CMD", "ok"], label: "line\n#cont", "im\\u0061ge": local}',
+    'healthcheck: {test: ["CMD", "ok"]}, "im\\u0061ge": local',
+  ]) {
+    await writeFile(path.join(context.copy, 'compose.yaml'), 'services:\n  db:\n    ' + setting + '\n');
+    await assert.rejects(startCompose(context, 'compose.yaml', ['--service', 'db']), /unsupported file-loading/, setting);
+  }
+  assert.deepEqual(await calls(), []);
 });

@@ -4,7 +4,7 @@ import { checkUrl } from './target.mjs';
 import { sendRequest } from './send.mjs';
 import { safeLabel } from './leaks.mjs';
 import { withParts, startProcess, processInfo, stopProcess, signalProcess, restartProcess,
-  processLog, stopAllProcesses } from './parts.mjs';
+  processLog, retireFailedStart, stopAllProcesses } from './parts.mjs';
 import { startCompose, containerStatuses, changeContainer, stopCompose, hasContainer,
   composeProbePorts, containerLog } from './compose-parts.mjs';
 
@@ -32,12 +32,19 @@ function startOptions(args) {
   return options;
 }
 
-async function ready(url) {
+async function ready(context, name, url) {
   const start = performance.now();
   const end = start + 30000;
   const signal = AbortSignal.timeout(30000);
-  while (performance.now() < end && !signal.aborted) {
+  while (true) {
     const began = performance.now();
+    const part = await processInfo(context, name);
+    if (part.status === 'exited') {
+      await retireFailedStart(context, name);
+      return exitedAtStart(name, part);
+    }
+    if (part.status !== 'running') throw new Error('Refused: part ownership could not be confirmed.');
+    if (performance.now() >= end || signal.aborted) return 'not ready within 30 s';
     try {
       await sendRequest('GET', url, { signal, readOnlyJar: true, headersOnly: true });
       return `ready after ${((performance.now() - start) / 1000).toFixed(3)} s`;
@@ -45,7 +52,10 @@ async function ready(url) {
     const remaining = Math.min(end, began + 1000) - performance.now();
     if (remaining > 0) await delay(remaining);
   }
-  return 'not ready within 30 s';
+}
+
+function exitedAtStart(name, part) {
+  return `part ${name} exited at start (code ${part.code ?? 'unknown'}); see part log`;
 }
 
 async function statuses(context) {
@@ -72,24 +82,31 @@ function validName(name) {
 
 export async function runPart(id, [verb, name, ...args]) {
   return withParts(id, async context => {
-    if (verb === 'start') {
-      const options = startOptions(args);
+    if (verb === 'start' || (verb === 'restart' && !args.length)) {
+      const options = verb === 'start' ? startOptions(args) : undefined;
       if (name === 'all') throw new Error('Refused: all is reserved for stopping the run.');
-      const part = await startProcess(context, validName(name), options);
-      if (part.status === 'exited') console.log(`part ${name} exited at start (code ${part.code ?? 'unknown'}); see part log`);
+      validName(name);
+      const url = options ? options.ready : context.state.processes[name]?.ready;
+      if (url !== undefined) checkUrl(url);
+      const part = options ? await startProcess(context, name, options) : await restartProcess(context, name);
+      if (part.status === 'exited') console.log(exitedAtStart(name, part));
       else {
         console.log(`part ${name} started (pid ${part.pid})`);
         console.log(`program: ${safeLabel(part.program)} (${part.argCount} args)`);
-        if (options.ready) console.log(await ready(options.ready));
+        if (url) console.log(await ready(context, name, url));
       }
       return;
     }
-    if (verb === 'compose' && name === '--file' && args.length === 1) {
-      for (const line of await startCompose(context, args[0])) console.log(line);
+    if (verb === 'compose' && name === '--file' && args.length >= 1) {
+      for (const line of await startCompose(context, args[0], args.slice(1))) console.log(line);
       return;
     }
     if (verb === 'list' && name === undefined) {
       for (const item of await statuses(context)) {
+        if (item.status === 'unverified') {
+          console.log(`${item.name} ${item.kind} unverified — ${item.reason}; app pid ${item.pid ?? 'unknown'} may still run`);
+          continue;
+        }
         const status = item.status === 'exited' ? `exited (code ${item.code ?? 'unknown'})` : item.status;
         console.log(`${item.name} ${item.kind} ${status} ${item.pid ?? item.id?.slice(0, 12) ?? 'unknown'}`);
       }
@@ -109,7 +126,7 @@ export async function runPart(id, [verb, name, ...args]) {
       console.log(`stopped: ${name}`);
       return;
     }
-    throw new Error('Refused: part needs start, compose, list, log or stop.');
+    throw new Error('Refused: part needs start, restart, compose, list, log or stop.');
   });
 }
 
@@ -125,7 +142,7 @@ export async function withPartControl(id, name, kind, probe, use) {
         'Refused: pausing a process is unavailable on Windows.');
     }
     const hasReady = Object.values(context.state.processes)
-      .some(part => part.ready && checkUrl(part.ready).origin === probe.origin);
+      .some(part => !part.failedStart && part.ready && checkUrl(part.ready).origin === probe.origin);
     if (!hasReady) {
       const ports = context.state.compose ? await composeProbePorts(context, { ipv6: probe.hostname === '[::1]' }) : new Set();
       if (probe.protocol !== 'http:' || !ports.has(Number(probe.port || 80))) {

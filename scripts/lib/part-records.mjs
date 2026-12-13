@@ -62,6 +62,7 @@ function validRecord(record) {
     launchId.test(record.launch) && (record.pid === null || Number.isSafeInteger(record.pid) && record.pid > 1) &&
     (record.birth === null || typeof record.birth === 'string') &&
     typeof record.paused === 'boolean' && typeof record.stopped === 'boolean' &&
+    (record.failedStart === undefined || (record.failedStart === true && record.stopped)) &&
     (record.ready === undefined || typeof record.ready === 'string');
 }
 

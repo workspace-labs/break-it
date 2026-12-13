@@ -20,7 +20,7 @@ const posix = process.platform === 'darwin' || process.platform === 'linux';
 const psPath = process.platform === 'darwin' ? '/bin/ps' : '/usr/bin/ps';
 const denied = new Set(['sudo', 'su', 'doas', 'docker', 'kill', 'pkill', 'killall', 'rm',
   'sh', 'bash', 'zsh', 'fish', 'cmd', 'powershell', 'pwsh', 'dash', 'ash', 'csh', 'tcsh',
-  'ksh', 'busybox']);
+  'ksh', 'busybox', 'env', 'nohup', 'xargs', 'exec', 'timeout', 'nice', 'setsid', 'script', 'stdbuf']);
 
 function checkProgramName(file) {
   const name = path.basename(file).replace(/\.(exe|cmd|bat|com)$/i, '').toLowerCase();
@@ -127,7 +127,8 @@ async function snapshot(context, name, record) {
   const pid = record.pid ?? report?.pid;
   const birth = await processIdentity(pid, context.runId, name, record.launch);
   const owned = birth !== null && birth === (record.birth ?? report?.birth);
-  return { pid, report, owned };
+  const appPid = Number.isSafeInteger(report?.appPid) && report.appPid > 1 ? report.appPid : undefined;
+  return { pid, appPid, report, owned, missing: birth === null };
 }
 
 async function signalOwned(context, name, record, signal) {
@@ -184,13 +185,36 @@ async function launchProcess(context, name, spec, previousExecutable = null) {
   if (!now.owned) throw new Error('Refused: part supervisor ownership could not be confirmed; the run was kept.');
   record.birth = now.report.birth;
   await context.save();
+  if (now.report.exited) await retireFailedStart(context, name);
   return { status: now.report.exited ? 'exited' : 'running', pid: now.report.appPid ?? now.pid,
     code: now.report.code, program: path.basename(program), argCount: spec.args.length };
+}
+
+// The supervisor can outlive the app, along with any descendants. Only a
+// verified stop of the entire group makes a failed launch safe to replace.
+export async function retireFailedStart(context, name) {
+  await stopProcess(context, name);
+  partRecord(context, name).failedStart = true;
+  await context.save();
+}
+
+// Keep failures visible to list/log until a name or registry slot is needed.
+// This only changes the locked in-memory state, saved with the next launch.
+export function discardFailedStarts(context, names) {
+  const { processes, compose } = context.state;
+  const failed = Object.keys(processes).filter(name => processes[name].stopped && processes[name].failedStart);
+  for (const name of failed) if (names.includes(name)) delete processes[name];
+  const needed = names.length + Object.keys(compose?.containers ?? {}).length;
+  for (const name of failed) {
+    if (Object.keys(processes).length + needed <= 6) break;
+    delete processes[name];
+  }
 }
 
 export async function startProcess(context, name, spec) {
   if (typeof name !== 'string' || !partName.test(name)) throw new Error('Refused: invalid part name.');
   const containers = context.state.compose?.containers ?? {};
+  discardFailedStarts(context, [name]);
   if (context.state.processes[name] || Object.hasOwn(containers, name)) throw new Error('Refused: part name is already in use.');
   if (Object.keys(context.state.processes).length + Object.keys(containers).length >= 6) {
     throw new Error('Refused: a run can have at most six parts.');
@@ -200,10 +224,13 @@ export async function startProcess(context, name, spec) {
 
 export async function processInfo(context, name) {
   const record = partRecord(context, name);
-  const { report, owned, pid } = await snapshot(context, name, record);
+  const { report, owned, pid, appPid, missing } = await snapshot(context, name, record);
+  if (!record.stopped && (!owned || !report)) {
+    return { status: 'unverified', pid: appPid, reason: missing ? 'supervisor gone' : 'identity mismatch' };
+  }
   let status = 'exited';
   if (!record.stopped && owned && report && !report.exited) status = record.paused ? 'paused' : 'running';
-  return { status, pid: report?.appPid ?? pid ?? record.pid, code: report?.code };
+  return { status, pid: appPid ?? pid, code: report?.code };
 }
 
 export async function signalProcess(context, name, signal) {
@@ -221,9 +248,13 @@ export async function stopProcess(context, name, { cleanup = false } = {}) {
   const record = partRecord(context, name);
   if (record.stopped) return;
   if (!posix) throw new Error('Refused: run-owned process groups are not supported on this platform.');
-  const { pid, owned } = await snapshot(context, name, record);
+  const { pid, owned, appPid, missing } = await snapshot(context, name, record);
   if (!owned) {
     if (!cleanup || !Number.isSafeInteger(pid) || await hasMembers(pid)) {
+      if (cleanup && missing) {
+        const guidance = `supervisor gone; app pid ${appPid ?? 'unknown'} may still run. Verify the app, stop it yourself and run cleanup again.`;
+        throw Object.assign(new Error(guidance), { guidance });
+      }
       throw new Error('Refused: part is not running.');
     }
   } else {
@@ -247,14 +278,19 @@ export async function stopAllProcesses(context) {
   const failures = [];
   for (const name of Object.keys(context.state.processes)) {
     try { await stopProcess(context, name, { cleanup: true }); }
-    catch { failures.push(name); }
+    catch (error) { failures.push(error.guidance ? `${name} — ${error.guidance}` : name); }
   }
   return failures;
 }
 
 export async function restartProcess(context, name) {
   const record = partRecord(context, name);
-  if (!record.stopped) throw new Error('Refused: part must be stopped before restarting it.');
+  if (!record.stopped) {
+    if ((await processInfo(context, name)).status !== 'exited') {
+      throw new Error('Refused: part must be stopped or exited before restarting it.');
+    }
+    await stopProcess(context, name);
+  }
   const { dir, program, args, env, ready } = record;
   return launchProcess(context, name, { dir, program, args, env, ready }, record.executable);
 }

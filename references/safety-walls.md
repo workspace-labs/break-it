@@ -276,11 +276,15 @@ Break-it only stops, pauses, restarts or recreates a process or container it
 started in this run's copy. Register it through `part`. The process-control
 boundary is `parts.mjs`. It uses argument arrays without a shell. It refuses
 shell, privilege-elevation, file-deletion, signal and Docker commands as app
-launchers. Process directories and relative executables stay inside the copy.
+launchers. The list also blocks common wrappers to prevent mistakes, but it
+is not a sandbox and the started program itself can still do anything.
+Process directories and relative executables stay inside the copy.
 Registered process groups are supported on macOS and Linux. Start time and the
 run's launch identity are checked before each group signal.
 
-Compose requires a local engine and existing images. A run never pulls or
+Compose requires a local engine and existing images for every service it
+starts. Repeated `--service` options select only those services and omit
+their dependencies. A run never pulls or
 builds images. It refuses external volumes or networks, named containers,
 host PID or network modes, privileged services, Docker socket mounts and
 host paths outside the copy. It verifies the engine, run and Compose project

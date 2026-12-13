@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
+import net from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cli, project } from './helpers.mjs';
@@ -73,7 +74,8 @@ test('part start refuses outside and linked directories, invalid names, and syst
       await assert.rejects(startProcess(context, name, base), /invalid part name/);
     }
     for (const program of ['sudo', 'su', 'doas', 'docker', 'kill', 'pkill', 'killall', 'rm',
-      'sh', 'bash', 'zsh', 'fish', 'cmd', 'powershell', 'pwsh']) {
+      'sh', 'bash', 'zsh', 'fish', 'cmd', 'powershell', 'pwsh',
+      'env', 'nohup', 'xargs', 'exec', 'timeout', 'nice', 'setsid', 'script', 'stdbuf']) {
       await assert.rejects(startProcess(context, 'app', { ...base, program }), /system-control programs/);
     }
     await assert.rejects(startProcess(context, 'badenv', { ...base, env: { 'bad-name': 'masked' } }), /invalid.*environment/);
@@ -81,6 +83,14 @@ test('part start refuses outside and linked directories, invalid names, and syst
       env: Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`ENV_${i}`, 'masked'])) }), /invalid.*environment/);
     assert.deepEqual(Object.keys(context.state.processes), []);
   });
+});
+
+test('part start refuses a shell launched through env', posix, async t => {
+  const { id } = await fixture(t);
+  const result = cli('part', id, 'start', 'w', '--dir', '.', '--', 'env', 'sh', '-c', 'exit 37');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /system-control programs/);
+  assert.equal(cli('part', id, 'list').stdout, '');
 });
 
 test('parts retain the first exit code and never print a supplied argument or environment value', posix, async t => {
@@ -108,7 +118,7 @@ test('parts retain the first exit code and never print a supplied argument or en
     assert.doesNotMatch(rawLog, /fixture-explicit|fixture-split/);
     const record = await stat(path.join(context.dir, 'parts.json'));
     assert.equal(record.mode & 0o077, 0);
-    await assert.rejects(startProcess(context, 'app', base), /already in use/);
+    assert.equal((await startProcess(context, 'app', { ...base, args, env })).status, 'exited');
   });
   await run(async context => assert.equal((await processInfo(context, 'app')).code, 12));
 });
@@ -130,11 +140,10 @@ test('part CLI reports early exit and masks the tool inputs and app log', posix,
   for (const value of [argument, environment]) assert.ok(!(logged.stdout + logged.stderr + started.stdout + started.stderr).includes(value));
 });
 
-test('parts enforce the six-part ceiling and cap logs on disk and in output', posix, async t => {
+test('failed starts free slots and still cap logs on disk and in output', posix, async t => {
   const { run } = await fixture(t, `process.stdout.write(('log line\\n').repeat(620_000));`);
   await run(async context => {
     for (let i = 0; i < 6; i++) assert.equal((await startProcess(context, `app-${i}`, base)).status, 'exited');
-    await assert.rejects(startProcess(context, 'extra', base), /at most six/);
     const log = path.join(context.dir, 'parts', 'app-0.log');
     assert.equal((await stat(log)).size, 5 * 1024 * 1024);
     const output = await processLog(context, 'app-0');
@@ -142,7 +151,98 @@ test('parts enforce the six-part ceiling and cap logs on disk and in output', po
     assert.match(output, /\(log capped\)/);
     assert.ok(Buffer.byteLength(output) <= 4096);
     assert.ok(output.split('\n').length <= 41);
+    assert.equal((await startProcess(context, 'extra', base)).status, 'exited');
+    assert.equal(Object.keys(context.state.processes).length, 6);
   });
+});
+
+function partCommand(id, ...args) {
+  const result = cli('part', id, ...args);
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+  return result.stdout;
+}
+
+test('two failed starts and two crashes can recover in one run, even at six parts', posix, async t => {
+  const { id, run } = await fixture(t, `
+    import { existsSync, unlinkSync } from 'node:fs';
+    if (process.argv[2] !== 'fixture' || process.env.MODE !== 'on') process.exit(27);
+    setInterval(() => {
+      if (process.argv[3] === 'api' && existsSync('crash')) {
+        unlinkSync('crash');
+        process.exit(19);
+      }
+    }, 20);
+  `);
+  for (const name of ['api', 'old']) {
+    assert.match(partCommand(id, 'start', name, '--dir', '.', '--', 'node', 'app.mjs'), /exited at start \(code 27\)/);
+  }
+  const names = ['api', 'db', 'front', 'app-1', 'app-2', 'app-3'];
+  for (const name of names) {
+    assert.match(partCommand(id, 'start', name, '--dir', '.', '--env', 'MODE=on', '--', 'node', 'app.mjs',
+      'fixture', name), /started \(pid/);
+  }
+  assert.match(cli('part', id, 'start', 'api', '--dir', '.', '--', 'node', 'app.mjs').stderr, /already in use/);
+  assert.match(cli('part', id, 'start', 'extra', '--dir', '.', '--', 'node', 'app.mjs').stderr, /at most six/);
+  assert.match(cli('part', id, 'restart', 'api').stderr, /stopped or exited/);
+  assert.match(cli('part', id, 'restart', 'missing').stderr, /not recorded/);
+  assert.notEqual(cli('part', id, 'restart', 'api', '--', 'node', 'other.mjs').status, 0);
+  for (let i = 0; i < 2; i++) {
+    await run(async context => {
+      await writeFile(path.join(context.copy, 'crash'), '');
+      const end = Date.now() + 3000;
+      while ((await processInfo(context, 'api')).status !== 'exited' && Date.now() < end) await delay(40);
+      assert.equal((await processInfo(context, 'api')).code, 19);
+    });
+    assert.match(partCommand(id, 'restart', 'api'), /api started \(pid/);
+  }
+  const list = partCommand(id, 'list');
+  assert.deepEqual(list.trim().split('\n').map(row => row.split(' ')[0]).sort(), names.sort());
+  for (const row of list.trim().split('\n')) assert.match(row, /process running/);
+});
+
+test('restart of a stopped part rechecks its recorded directory and program', posix, async t => {
+  const { id, run } = await fixture(t);
+  const outside = await project(t);
+  const folder = await run(async context => {
+    const dir = path.join(context.copy, 'inside');
+    await fs.copyFile(path.join(context.copy, 'app.mjs'), path.join(dir, 'app.mjs'));
+    return dir;
+  });
+  partCommand(id, 'start', 'api', '--dir', 'inside', '--', 'node', 'app.mjs');
+  partCommand(id, 'stop', 'api');
+  assert.match(partCommand(id, 'restart', 'api'), /api started \(pid/);
+  partCommand(id, 'stop', 'api');
+  await run(async context => {
+    const record = context.state.processes.api;
+    record.program = 'env';
+    await assert.rejects(restartProcess(context, 'api'), /system-control programs/);
+    record.program = 'node';
+    record.executable += '.different';
+    await assert.rejects(restartProcess(context, 'api'), /executable changed/);
+  });
+  await fs.rename(folder, folder + '-moved');
+  await symlink(outside, folder);
+  assert.match(cli('part', id, 'restart', 'api').stderr, /directory must stay inside/);
+});
+
+test('a process that exits at its first readiness probe frees its name', posix, async t => {
+  const { id } = await fixture(t, `
+    import http from 'node:http';
+    http.createServer((_req, res) => {
+      if (process.env.MODE === 'early') process.exit(42);
+      res.end('ready');
+    }).listen(Number(process.env.PORT), '127.0.0.1');
+  `);
+  const reservation = net.createServer();
+  await new Promise((resolve, reject) => reservation.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const port = reservation.address().port;
+  await new Promise(resolve => reservation.close(resolve));
+  const start = mode => partCommand(id, 'start', 'api', '--dir', '.', '--env', `PORT=${port}`,
+    '--env', `MODE=${mode}`, '--ready', `http://127.0.0.1:${port}/`, '--', 'node', 'app.mjs');
+  assert.match(start('early'), /exited at start \(code 42\)/);
+  assert.match(start('normal'), /ready after/);
+  partCommand(id, 'stop', 'api');
+  assert.match(partCommand(id, 'restart', 'api'), /ready after/);
 });
 
 test('pause, resume, stop, and restart only affect the recorded group across registry opens', posix, async t => {
@@ -214,5 +314,49 @@ test('cleanup keeps the run and names a group it cannot verify', posix, async t 
       await context.save();
       assert.equal((await processInfo(context, 'app')).status, 'running');
     });
+  }
+});
+
+test('lost supervisor shows the app PID, refuses actions and permits cleanup after manual stop', posix, async t => {
+  const source = await project(t);
+  await writeFile(path.join(source, 'app.mjs'), `
+    import { existsSync, writeFileSync } from 'node:fs';
+    process.on('SIGTERM', () => writeFileSync('signalled', 'yes'));
+    setInterval(() => { if (existsSync('finish')) process.exit(0); }, 25);
+    setTimeout(() => process.exit(0), 30000);
+  `);
+  const id = await copyProject(source);
+  let copy;
+  let appPid;
+  try {
+    await withParts(id, async context => {
+      copy = context.copy;
+      const started = await startProcess(context, 'api', base);
+      assert.equal(started.status, 'running');
+      appPid = started.pid;
+      // Simulate losing just this test's supervisor. The app remains alive.
+      process.kill(context.state.processes.api.pid, 'SIGKILL');
+    });
+    assert.equal(partCommand(id, 'list').trim(),
+      `api process unverified — supervisor gone; app pid ${appPid} may still run`);
+    assert.notEqual(cli('part', id, 'restart', 'api').status, 0);
+    assert.notEqual(cli('part', id, 'stop', 'api').status, 0);
+    const refused = cli('cleanup', id);
+    assert.notEqual(refused.status, 0);
+    assert.ok(refused.stderr.includes(`api — supervisor gone; app pid ${appPid} may still run`), refused.stderr);
+    assert.match(refused.stderr, /stop it yourself and run cleanup again/);
+    assert.equal(process.kill(appPid, 0), true, 'app still alive');
+    await assert.rejects(stat(path.join(copy, 'signalled')), { code: 'ENOENT' });
+  } finally {
+    if (copy) await writeFile(path.join(copy, 'finish'), '');
+    const end = Date.now() + 3000;
+    let cleaned;
+    do {
+      await delay(50);
+      cleaned = cli('cleanup', id);
+    } while (cleaned.status !== 0 && Date.now() < end);
+    assert.equal(cleaned.status, 0, cleaned.stderr);
+    assert.match(cleaned.stdout, /Receipt file:/);
+    assert.equal(cli('cleanup', id).status, 0);
   }
 });
