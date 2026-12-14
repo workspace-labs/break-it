@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, unlink, lstat, symlink, mkdir, realpath } from 'node:fs/promises';
@@ -48,6 +49,7 @@ test('F2 large manifests never go to cleanup stdout', async t => {
   assert.ok(result.stdout.length < 1000);
 });
 test('F2 receipt symlink swap is refused without reading, changing or deleting its target', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const s = await setup(t);
   const decoy = path.join(s.output, 'decoy.json');
   const original = await readFile(s.receipt, 'utf8');
@@ -90,6 +92,7 @@ test('F2 a receipt directory symlink is refused in an isolated temp base', async
   assert.equal(await readFile(path.join(outside, 'hello.txt'), 'utf8'), 'original');
 });
 test('F1 and F2 report accepts a real stored seal containing typed link entries', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const p = await project(t);
   const output = await project(t);
   await symlink('hello.txt', path.join(p, 'alias'), 'file');

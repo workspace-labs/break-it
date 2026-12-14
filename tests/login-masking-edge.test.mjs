@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -62,6 +63,7 @@ test('send never prints a cut prefix of an over-two-KiB bearer echoed under an a
 });
 
 test('login fingerprint metadata refuses symlinks and hardlinks without changing the outside file', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const folder = await mkdtemp(path.join(tmpdir(), 'break-it-login-edge-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const outside = path.join(folder, 'outside.json');
@@ -76,6 +78,18 @@ test('login fingerprint metadata refuses symlinks and hardlinks without changing
     await assert.rejects(rememberRunLoginValue(run.id, 'synthetic-private-edge'), /Refused:/);
     assert.equal(await readFile(outside, 'utf8'), content);
   }
+});
+
+test('login fingerprint metadata still refuses hardlinks when symlinks are unavailable', async t => {
+  const folder = await project(t);
+  const outside = path.join(folder, 'outside.json');
+  const content = JSON.stringify({ salt: 'a'.repeat(32), values: [] });
+  await writeFile(outside, content);
+  const run = newRun(t, await project(t));
+  await link(outside, path.join(run.dir, 'login-shapes.json'));
+  await assert.rejects(readLoginShapes(run.id), /Refused:/);
+  await assert.rejects(rememberRunLoginValue(run.id, 'synthetic-private-edge'), /Refused:/);
+  assert.equal(await readFile(outside, 'utf8'), content);
 });
 
 test('sampled login findings are refused by a fresh report process after cleanup', async t => {

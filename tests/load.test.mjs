@@ -4,7 +4,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
-import { root, cli } from './helpers.mjs';
+import { root, cli, jsonFile } from './helpers.mjs';
 import { runLoad, loadOptions, formatLoad } from '../scripts/lib/load.mjs';
 
 async function server(t, handler) {
@@ -101,7 +101,8 @@ test('load validates method, body and header before sending even the health prob
   for (const [method, options] of [['GET\r\nX-Bad: injected', {}],
     ['POST', { json: 'é'.repeat(32769) }], ['GET', { token: 'invented\r\nX-Bad: header' }]]) {
     await assert.rejects(runLoad(method, url, { requests: 2, ...options }), /Refused:/);
-    const args = Object.entries(options).flatMap(([name, value]) => [`--${name}`, value]);
+    const args = options.json === undefined ? Object.entries(options).flatMap(([name, value]) => [`--${name}`, value]) :
+      ['--json-file', await jsonFile(t, options.json)];
     const result = await loadCli(method, url, '--requests', '2', ...args);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /^Refused:/);

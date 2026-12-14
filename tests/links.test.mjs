@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, readlink, lstat, symlink, unlink, readdir } from 'node:fs/promises';
@@ -17,6 +18,7 @@ async function packageLink(t) {
 }
 
 test('F1 copies node_modules/.bin relative links unchanged and seals link text', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const { source } = await packageLink(t);
   const run = newRun(t, source);
   const copied = path.join(run.copy, 'node_modules', '.bin', 'example-tool');
@@ -32,6 +34,7 @@ test('F1 copies node_modules/.bin relative links unchanged and seals link text',
 });
 
 test('F1 --skip seals node_modules links but omits the folder from the copy', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const { source } = await packageLink(t);
   const run = newRun(t, source, '--skip');
   await assert.rejects(lstat(path.join(run.copy, 'node_modules')), { code: 'ENOENT' });
@@ -41,6 +44,7 @@ test('F1 --skip seals node_modules links but omits the folder from the copy', as
 });
 
 test('F1 skipped links are sealed without traversing even missing or cyclic targets', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   const outside = await project(t);
   const dependencies = path.join(source, 'node_modules');
@@ -60,6 +64,7 @@ test('F1 skipped links are sealed without traversing even missing or cyclic targ
 
 for (const kind of ['relative-outside', 'absolute']) {
   test(`F1 refuses ${kind} links by name when copied, but seals skipped links`, async t => {
+    if (!await requireTestSymlinks(t)) return;
     const source = await project(t);
     const outside = await project(t);
     const bin = path.join(source, 'node_modules', '.bin');
@@ -77,6 +82,7 @@ for (const kind of ['relative-outside', 'absolute']) {
 }
 
 test('F1 refuses a relative link whose target escapes through another link', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   const outside = await project(t);
   await symlink(path.relative(source, outside), path.join(source, 'z-outside'), 'dir');
@@ -87,6 +93,7 @@ test('F1 refuses a relative link whose target escapes through another link', asy
 });
 
 test('F1 refuses chain-plus-parent traversal before it can escape the copy', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const workspace = await project(t);
   const source = path.join(workspace, 'source');
   const temp = path.join(workspace, 'isolated-temp');
@@ -109,6 +116,7 @@ test('F1 refuses chain-plus-parent traversal before it can escape the copy', asy
 });
 
 test('F1 copies safe relative directory links without following them', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   await mkdir(path.join(source, 'contents'));
   await writeFile(path.join(source, 'contents', 'item.txt'), 'inside');
@@ -121,6 +129,7 @@ test('F1 copies safe relative directory links without following them', async t =
 
 for (const kind of ['change', 'add', 'remove', 'replace-with-file']) {
   test(`F1 seal detects link ${kind} by name and exits 3`, async t => {
+    if (!await requireTestSymlinks(t)) return;
     const source = await project(t);
     const link = path.join(source, 'shortcut');
     if (kind !== 'add') await symlink('hello.txt', link, 'file');
@@ -140,6 +149,7 @@ for (const kind of ['change', 'add', 'remove', 'replace-with-file']) {
 
 for (const kind of ['dangling', 'cyclic']) {
   test(`F1 refuses unresolvable ${kind} links by name`, async t => {
+    if (!await requireTestSymlinks(t)) return;
     const source = await project(t);
     await symlink(kind === 'dangling' ? 'missing.txt' : 'shortcut', path.join(source, 'shortcut'), 'file');
     const result = cli('copy', source);

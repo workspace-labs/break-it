@@ -42,7 +42,7 @@ for (const repaired of [false, true]) {
     const section = reference.split('## F01:')[1].split('\n## ')[0];
     const commands = section.split('\n').filter(line => /^\s*node scripts\/break-it\.mjs (?:make|upload|net) /.test(line));
     assert.equal(commands.length, 3, 'run the documented make, baseline upload, and cut commands');
-    assert.match(commands[0], /make <run-id> medium-png$/);
+    assert.match(commands[0], /make <run-id> medium-png\r?$/);
     assert.match(commands[1], /--file medium\.png /);
     assert.match(commands[2], /net <run-id> cut POST .*--file medium\.png /);
     for (const command of commands.slice(0, 2)) {

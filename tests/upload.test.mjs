@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -62,6 +63,7 @@ test('upload refuses paths, missing/generated impostor files, methods and option
 });
 
 test('upload refuses a files directory or generated file redirected outside the run', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const r = await run(t);
   const source = await project(t);
   await mkdir(path.join(r.dir, 'files'));

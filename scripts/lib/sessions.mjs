@@ -1,18 +1,22 @@
 import { readSeal } from './runs.mjs';
 import { sendRequest, validateRequest } from './send.mjs';
 import { rememberLoginValue, rememberRunLoginValue } from './login-values.mjs';
+import { readRequestBody, validateBodyOptions } from './request-body.mjs';
 
-const allowed = ['json', 'field', 'cookieName', 'count'];
+const allowed = ['json', 'jsonFile', 'field', 'cookieName', 'count'];
 
 function boundedOptions(input) {
   if (!input || typeof input !== 'object' || Object.keys(input).some(key => !allowed.includes(key))) {
-    throw new Error('Refused: sessions accepts only --json, --field or --cookie-name, and --count.');
+    throw new Error('Refused: sessions accepts only --json or --json-file, --field or --cookie-name, and --count.');
   }
   const options = { count: 10, ...input };
   if (!Number.isSafeInteger(options.count) || options.count < 1 || options.count > 20) {
     throw new Error('Refused: --count must be an integer from 1 to 20.');
   }
-  if (typeof options.json !== 'string') throw new Error('Refused: sessions requires --json <body>.');
+  validateBodyOptions(options);
+  if (typeof options.json !== 'string' && options.jsonFile === undefined) {
+    throw new Error('Refused: sessions requires --json <body> or --json-file <path>.');
+  }
   if ((options.field !== undefined) === (options.cookieName !== undefined)) {
     throw new Error('Refused: sessions requires exactly one of --field or --cookie-name.');
   }
@@ -23,19 +27,21 @@ function boundedOptions(input) {
   if (options.cookieName !== undefined && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) {
     throw new Error('Refused: --cookie-name must be a cookie name.');
   }
-  try { JSON.parse(options.json); }
-  catch { throw new Error('Refused: sessions requires a JSON login body.'); }
+  if (options.json !== undefined) {
+    try { JSON.parse(options.json); }
+    catch { throw new Error('Refused: sessions requires a JSON login body.'); }
+  }
   return options;
 }
 
 export function sessionsOptions(args) {
   const options = {};
-  const flags = { '--json': 'json', '--field': 'field', '--cookie-name': 'cookieName', '--count': 'count' };
+  const flags = { '--json': 'json', '--json-file': 'jsonFile', '--field': 'field', '--cookie-name': 'cookieName', '--count': 'count' };
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     const key = Object.hasOwn(flags, flag) ? flags[flag] : undefined;
     if (!key || i + 1 >= args.length || Object.hasOwn(options, key)) {
-      throw new Error('Refused: sessions accepts one --json, one --field or --cookie-name, and one --count.');
+      throw new Error('Refused: sessions accepts one --json or --json-file, one --field or --cookie-name, and one --count.');
     }
     if (key === 'count') {
       if (typeof args[i + 1] !== 'string' || !/^\d+$/.test(args[i + 1])) {
@@ -144,7 +150,7 @@ function analyze(values, username, now) {
 // fingerprints, never sampled login bytes. Every request uses send's sole,
 // loopback-pinned transport and its existing five-second deadline.
 export async function runSessions(id, method, input, inputOptions = {}) {
-  const options = boundedOptions(inputOptions);
+  const options = boundedOptions(await readRequestBody(boundedOptions(inputOptions)));
   if (method !== 'POST') throw new Error('Refused: sessions requires POST for the login request.');
   validateRequest(method, input, { json: options.json });
   await readSeal(id);

@@ -1,4 +1,4 @@
-# Break-it · 0.8.0
+# Break-it · 0.9.0
 
 ![break-it: find the hole a hacker would find, first](media/break-it-hero-v2.jpg)
 
@@ -31,7 +31,7 @@ keys in browser-bound code and weak or default passwords in settings.
 The builder fixes the holes; Break-it never fixes them.
 
 For Claude Code, Codex and other agents that read Agent Skills. Requires Node
-18 or newer. Tested on macOS; Windows is not tested yet. There are no packages to install.
+18 or newer. Tested on macOS and Windows. There are no packages to install.
 The owner chose `break-it-skill` as this build folder; the skill's discovery name
 is `break-it`. A future installation should use a folder named `break-it` to match
 that name. This build does not install itself into any agent's skill collection.

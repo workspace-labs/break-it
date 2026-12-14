@@ -64,10 +64,10 @@ test('Part 4 readiness excludes remaining inconclusive evidence', async () => {
 });
 
 test('Current release versions agree across the skill, package and current report reference', async () => {
-  assert.equal(JSON.parse(await read('package.json')).version, '0.8.0');
-  assert.match(await read('SKILL.md'), /^# Break-it 0\.8\.0$/m);
-  assert.match(await read('README.md'), /^# Break-it · 0\.8\.0$/m);
-  assert.match(await read('references/report-format.md'), /version 0\.8\.0/);
-  assert.match(await read('CHANGELOG.md'), /^## \[0\.8\.0\] - 2026-12-13$/m);
+  assert.equal(JSON.parse(await read('package.json')).version, '0.9.0');
+  assert.match(await read('SKILL.md'), /^# Break-it 0\.9\.0$/m);
+  assert.match(await read('README.md'), /^# Break-it · 0\.9\.0$/m);
+  assert.match(await read('references/report-format.md'), /version 0\.9\.0/);
+  assert.match(await read('CHANGELOG.md'), /^## \[0\.9\.0\] - 2026-12-14$/m);
   assert.match(await read('CHANGELOG.md'), /## \[0\.7\.0\] - 2026-11-14/);
 });

@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -6,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { symlink, readdir, readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { root } from './helpers.mjs';
+import { root, jsonFile } from './helpers.mjs';
 import { copyProject } from '../scripts/lib/copy.mjs';
 import { cleanupRun } from '../scripts/lib/cleanup.mjs';
 import { runPath } from '../scripts/lib/runs.mjs';
@@ -123,8 +124,8 @@ test('net refuses every out-of-bounds option before opening any connection', asy
     ['garbage', 'POST', url, ...ordinary, '--seconds', '1'],
     ['short', 'POST', url, ...ordinary],
     ...['', '1234567890'].map(body => ['short', 'POST', url, ...ordinary, '--json', body]),
-    ['cut', 'POST', url, ...ordinary, '--json', 'a'.repeat(65537)],
-    ['cut', 'POST', url, ...ordinary, '--json', 'é'.repeat(32769)],
+    ['cut', 'POST', url, ...ordinary, '--json-file', await jsonFile(t, 'a'.repeat(65537))],
+    ['cut', 'POST', url, ...ordinary, '--json-file', await jsonFile(t, 'é'.repeat(32769))],
     ['cut', 'POST', url, ...ordinary, '--token', 'bad\r\nX: injected'],
     ['cut', 'POST', url, ...ordinary, '--probe-method', 'POST'],
     ['cut', 'POST', url, ...ordinary, '--raw', 'anything'],
@@ -153,6 +154,7 @@ test('net refuses every out-of-bounds option before opening any connection', asy
 });
 
 test('net cut refuses a symlink made file without following it', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const r = await run(t);
   const made = await makeFile(r.id, 'empty');
   await symlink(path.join(r.dir, 'files', made.name), path.join(r.dir, 'files', 'normal.png'));
@@ -347,7 +349,7 @@ test('net uses localhost literally despite proxy variables and accepts exactly 6
   });
   const base = server.base.replace('127.0.0.1', 'localhost');
   const result = await cli('net', r.id, 'short', 'POST', `${base}/items`, '--probe', `${base}/health`,
-    '--json', 'a'.repeat(65536), '--seconds', '1');
+    '--json-file', await jsonFile(t, 'a'.repeat(65536)), '--seconds', '1');
   assert.equal(result.status, 0, result.stderr);
   const { headers, body } = parts(mainRecord(server));
   assert.match(headers, /Content-Length: 65536\r?$/mi);

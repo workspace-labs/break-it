@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { root, cli } from './helpers.mjs';
+import { root, cli, jsonFile } from './helpers.mjs';
 
 function send(...args) {
   return new Promise((resolve, reject) => {
@@ -110,12 +110,12 @@ test('send refuses oversized UTF-8 bodies before any request and accepts exactly
     res.end(String(bytes));
   });
   for (const body of ['a'.repeat(65537), 'é'.repeat(32769)]) {
-    const result = await send('POST', url, '--json', body);
+    const result = await send('POST', url, '--json-file', await jsonFile(t, body));
     assert.equal(result.status, 1);
     assert.match(result.stderr, /64 KiB/);
   }
   assert.deepEqual(seen, []);
-  const exact = await send('POST', url, '--json', 'é'.repeat(32768));
+  const exact = await send('POST', url, '--json-file', await jsonFile(t, 'é'.repeat(32768)));
   assert.equal(exact.status, 0, exact.stderr);
   assert.equal(exact.stdout, 'Status: 200\n65536\n');
   assert.deepEqual(seen, [65536]);

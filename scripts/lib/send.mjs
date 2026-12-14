@@ -8,9 +8,10 @@ import { checkUrl } from './target.mjs';
 import { readJar, writeJar, matchingCookies, matchingBearer, keepBearer, updateJar, parseSetCookie } from './cookies.mjs';
 import { forgeLoginValue, validateForge } from './login-forge.mjs';
 import { rememberLoginValue, rememberRunLoginValue } from './login-values.mjs';
+import { readRequestBody, requestBodyLimit, validateBodyOptions } from './request-body.mjs';
 export { parseSetCookie, formatSetCookie } from './cookies.mjs';
 
-const bodyLimit = 64 * 1024;
+const bodyLimit = requestBodyLimit;
 const outputLimit = 2 * 1024;
 const assetLimit = 10 * 1024 * 1024;
 
@@ -130,6 +131,7 @@ function validateJarOptions({ jar, hold, keepField, readOnlyJar }) {
 }
 
 export async function sendRequest(method, input, options = {}) {
+  options = await readRequestBody(options);
   const { json, token, signal, jar, forge, hold, keepField, readOnlyJar = false, deadline, headersOnly } = options;
   validateJarOptions(options);
   if (deadline !== undefined && (!Number.isInteger(deadline) || deadline < 1000 || deadline > 30000)) {
@@ -326,13 +328,14 @@ export function sendOptions(args) {
       i--;
       continue;
     }
-    const keys = { '--json': 'json', '--token': 'token', '--jar': 'jar', '--forge': 'forge', '--keep-field': 'keepField' };
+    const keys = { '--json': 'json', '--json-file': 'jsonFile', '--token': 'token', '--jar': 'jar', '--forge': 'forge', '--keep-field': 'keepField' };
     const key = Object.hasOwn(keys, args[i]) ? keys[args[i]] : undefined;
     if (!key || i + 1 >= args.length || options[key] !== undefined) {
-      throw new Error('Refused: send accepts one --json body and one --token bearer.');
+      throw new Error('Refused: send accepts one --json or --json-file body and one --token bearer.');
     }
     options[key] = args[i + 1];
   }
+  validateBodyOptions(options);
   validateForge(options.forge);
   validateJarOptions(options);
   return options;

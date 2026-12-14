@@ -5,7 +5,7 @@ the builder (Codex) built every round and an independent reviewer (Claude) re-ra
 tried to break it, and gave a verdict. Only the owner pushed or installed. The new 0.3.1 local audit below
 records its own verification separately; Claude has not reviewed that patch yet.
 The 0.4.0 section also records this merge; its independent review is pending.
-All runs were on macOS. **Windows has not been tested yet.**
+Historical runs were on macOS. Windows results are recorded in the 0.9.0 Windows fix section.
 
 ## 0.8.0 — Family H, fix round 2 (2026-12-13)
 
@@ -400,7 +400,7 @@ installation change. Claude re-reviews before the owner decides whether to push.
 Builder verification by Codex; **delivered for Claude's independent review**.
 Baseline: clean `main` at `e78d4fabcd0ec35d391599beb9a2f6366a95ee09`, version
 0.4.0. The original 244 tests passed on Node 20.20.2 before production edits,
-using `/Users/mohammadaljaziri/.nvm/versions/node/v20.20.2/bin/node --test`.
+using `~/.nvm/versions/node/v20.20.2/bin/node --test`.
 The runner had discovered the original suite before the new test file was written.
 An earlier sandboxed `npm test` had 213 passes and 31 localhost `listen EPERM`
 failures; allowing the existing synthetic loopback fixtures resolved those failures.
@@ -1238,3 +1238,214 @@ release-node suites, G CLI smoke, demo, audits and preservation.json).
 **Windows was not run**: suites, paths/link safety, HTTP/socket lifecycle,
 Latin-1 handling and cleanup/report flow remain unverified there. Installed
 skills were not updated; local commit only. Next gate: Claude re-review.
+
+## 0.9.0 Windows fix - builder evidence and handoff (2026-12-14)
+
+Status: DELIVERED FOR INDEPENDENT REVIEW. Claude is the reviewer.
+
+Baseline: main at d06643083d2f30784bb115829397d214d60c6b8f, version 0.8.0, clean working tree before edits.
+Scope: the four numbered problems in the Windows round-1 fix brief and its 16-item reviewer exam.
+No reviewer severity or separate verdict was supplied. All four brief problems are CORRECTED / DELIVERED FOR RE-REVIEW; closure belongs to Claude.
+
+Environment: Windows, Node v24.19.0, Git core.autocrlf=true from the system Git configuration.
+This PC refused symbolic-link creation with EPERM. The first unrestricted baseline reproduced the brief exactly.
+The initial sandbox attempt could not resolve the home directory in the existing path guard: 693 tests, 440 passed, 230 failed, 23 skipped.
+That attempt was not used as the Windows baseline. The baseline and subsequent runtime suites ran outside that sandbox restriction.
+For every run, TEMP, TMP and TMPDIR were process-local paths under this repository. No global environment or Git setting was changed.
+
+### Test commands and observed totals
+
+These are the exact Node runner commands. Each was captured with `2>&1 | Out-File -FilePath <log below> -Encoding utf8`, and its exit code was retained.
+Logs are retained, ignored review artifacts under `.windows-fix-evidence/`. Repository/home paths in failure stacks were replaced with `[repo]`/`[home]`; test names, errors and totals are intact.
+
+| Run | Command | Tests | Pass | Fail | Skip | Duration ms | Log |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Sandbox attempt, before edits | `node --test` | 693 | 440 | 230 | 23 | 39706.2389 | baseline.log |
+| Windows baseline, before first source edit | `node --test` | 697 | 632 | 42 | 23 | 58484.0088 | baseline-windows.log |
+| First focused check | `node --test tests/json-file.test.mjs tests/symlinks.test.mjs tests/files-docs.test.mjs tests/shop-network-fix1.test.mjs` | 25 | 25 | 0 | 0 | 4004.2357 | focused.log |
+| New success tests on OLD implementation (expected failures) | `node --test --test-name-pattern="--json-file sends exactly 65536" tests/json-file.test.mjs` | 4 | 0 | 4 | 0 | 731.7268 | old-json-file.log |
+| Final Windows CRLF suite | `node --test` | 718 | 659 | 0 | 59 | 60690.256 | final-windows.log |
+| Final Windows LF suite | `node --test` | 718 | 659 | 0 | 59 | 60723.6658 | final-lf.log |
+| Final instruction/version check after evidence edits | `node --test tests/walls.test.mjs tests/files-docs.test.mjs` | 9 | 9 | 0 | 0 | 65.5509 | final-docs.log |
+
+Every listed run had zero cancelled tests. The finished suite adds 21 tests: 12 body-file cases, six probe tests and three hardlink-only cases.
+
+Run preparation used the following environment assignments, with the run-specific leaf `temp-baseline`, `temp-windows` or `temp-lf`:
+
+```powershell
+$env:TEMP = Join-Path (Get-Location).Path '.windows-fix-evidence/temp-baseline'
+$env:TMP = $env:TEMP
+$env:TMPDIR = $env:TEMP
+```
+
+The main checkout had zero bare-LF files among the tracked/new Markdown, MJS and JSON files before its final run.
+The LF export used the following exact Git argument list (Node standard-library calls), without modifying the index or any Git setting:
+
+```js
+const target = path.resolve('.windows-fix-evidence/lf-checkout');
+execFileSync('git', ['-c', 'core.autocrlf=false', 'config', '--get', 'core.autocrlf']);
+execFileSync('git', ['-c', 'core.autocrlf=false', 'checkout-index', '--all', `--prefix=${target.replaceAll('\\', '/')}/`]);
+```
+
+The export setting printed false. Before overlaying production changes, only the new body-file test and its fixture helper were overlaid on the old implementation; all four selected success tests failed because the old CLI refused the new option.
+Then all 28 modified tracked files and four new source/test files were overlaid with LF endings. The exported Markdown/MJS/JSON files contained zero CRLF line endings.
+The LF suite ran with that export as its working directory and its temp base in the parent evidence folder. Both final suites ran the same 718 tests with the same results.
+
+### Implementation, contract and builder choices
+
+The old body-as-argument path could not carry 64 KiB on Windows. A focused request-body module now owns a bounded file read (at most 65,537 bytes), byte-limit enforcement and strict UTF-8 decoding.
+Send, net, load and sessions normalize `jsonFile` into the existing `json` body before any request or probe. The sole network transport, localhost pinning, redirect refusal, authentication guards, response masking and existing size/time limits remain in their existing modules.
+Upload continues to use only its guarded generated `--file` input; accepting arbitrary body files through upload would bypass that contract.
+
+CONTRACT / DATA CHANGE: additive `--json-file <path>` CLI option and `jsonFile` library option on the four JSON/text-body commands. Version 0.8.0 -> 0.9.0. No persisted format, run state, package identity or migration changed.
+INTENDED BEHAVIOR CHANGE: full 64-KiB file bodies work on Windows; oversized/unreadable/conflicting inputs refuse before traffic; unsupported symlink fixtures skip; CRLF commands match.
+UNINTENDED BEHAVIOR CHANGE: NONE FOUND within the checked CLI, request, login, multipart, copy/seal/receipt, masking and synthetic-shop surfaces.
+
+BUILDER CHOICE - file sources: ordinary UTF-8 files only, with malformed UTF-8 refused and valid BOM/newline bytes preserved. REASON RECALLED FROM THIS SESSION: bound reads from ordinary files and keep the byte count identical to what the transport sends.
+BUILDER CHOICE - repeat/lifecycle semantics: read the file once for a command, reuse it for burst/login/probe requests, and leave the input file caller-owned. REASON RECORDED AT THE TIME: preflight must validate the same bytes that repeated requests use, and cleanup must delete only its own run data. These semantics are documented in SKILL.md and exercised with a file changed after the first request.
+
+### Reviewer exam - builder checks
+
+| Item | Builder result and evidence |
+| --- | --- |
+| [x] 1 | Windows suite: **659 pass / 0 fail / 59 skip**, `final-windows.log`. |
+| [x] 2 | Exactly **36** new skips have **This system does not allow test symlinks.** Their names equal the 36 baseline EPERM/symlink failures; `integrity.log` and the list below. |
+| [x] 3 | Only the symlink call's EPERM is caught as unsupported. EIO, ENOENT, EACCES and EEXIST propagate; `tests/symlinks.mjs` and all six passing probe tests. |
+| [x] 4 | Send accepts exactly **65,536 UTF-8 bytes**, with the server asserting both received bytes and Content-Length; `tests/json-file.test.mjs` and the updated send boundary test. |
+| [x] 5 | Send refuses **65,537 bytes** before any server connection; the four-command negative matrix also checks oversized multibyte input. |
+| [x] 6 | Both flag orders for `--json` plus `--json-file` refuse before any connection, including health probes; negative matrix in `tests/json-file.test.mjs`. |
+| [x] 7 | Missing/directory inputs and a deterministic EACCES file-open fault give one plain refusal, no stack trace and zero connections; unreadability is simulated, not a real ACL change. |
+| [x] 8 | File form covers send/net/load/**sessions**. Upload already has guarded generated-file input; its new regression rejects both raw-body flags and keeps that boundary. |
+| [x] 9 | Existing small inline `--json` tests remain and pass in both full suites; only large CLI payload cases were changed to files. |
+| [x] 10 | Both parameterized F01 shop documentation cases pass in the CRLF checkout. Only their test assertion adds optional CR; the network reference wording is unchanged. |
+| [x] 11 | Historical personal home path is neutralized. The final fixed-string repository search has zero matches, including ignored logs; no fixture exception was needed. |
+| [x] 12 | All four original approved-file SHA-256 hashes match their pre-edit values; `git diff --name-only -- docs` is empty; hashes below and in `integrity.log`. |
+| [x] 13 | `package.json` is 0.9.0; CHANGELOG has `## [0.9.0] - 2026-12-14`; current-version consistency test passes. |
+| [x] 14 | `SKILL.md` documents the file form, supported commands, UTF-8/byte cap, conflicting flags, refusals and input-file lifecycle in plain words. |
+| [x] 15 | DEPENDENCIES: UNCHANGED. Package comparison differs only in version. All authored/generated writes and disposable copies stayed inside this repository; no install or external operation was run. |
+| [x] 16 | LF export made with `core.autocrlf=false`: **659 pass / 0 fail / 59 skip**, `final-lf.log`. |
+
+### New symlink skips - exact names
+
+Reason for every entry: **This system does not allow test symlinks.** Only the capability probe's EPERM causes this result; a fixture failure after a successful probe is not swallowed.
+
+Node runs test files in separate workers, so the lazy probe is cached once per worker. The three new hardlink-only tests run on this PC. Existing junction tests still run.
+
+- make and generated-file access refuse symbolic and hard links without touching targets
+- C01 scan never follows a copy symlink to an outside file
+- C01 scan refuses a redirected copy root
+- F1 copies node_modules/.bin relative links unchanged and seals link text
+- F1 --skip seals node_modules links but omits the folder from the copy
+- F1 skipped links are sealed without traversing even missing or cyclic targets
+- F1 refuses relative-outside links by name when copied, but seals skipped links
+- F1 refuses absolute links by name when copied, but seals skipped links
+- F1 refuses a relative link whose target escapes through another link
+- F1 refuses chain-plus-parent traversal before it can escape the copy
+- F1 copies safe relative directory links without following them
+- F1 seal detects link change by name and exits 3
+- F1 seal detects link add by name and exits 3
+- F1 seal detects link remove by name and exits 3
+- F1 seal detects link replace-with-file by name and exits 3
+- F1 refuses unresolvable dangling links by name
+- F1 refuses unresolvable cyclic links by name
+- login fingerprint metadata refuses symlinks and hardlinks without changing the outside file
+- jar refuses bad run ids and redirected jar files before requests
+- net cut refuses a symlink made file without following it
+- F2 receipt symlink swap is refused without reading, changing or deleting its target
+- F1 and F2 report accepts a real stored seal containing typed link entries
+- W2 refuses absolute links instead of giving the copy access to the real project
+- N1 absolute link inside node_modules keeps its refusal and adds the skip hint
+- N1 absolute link inside .git keeps its refusal and adds the skip hint
+- N1 absolute link inside dist keeps its refusal and adds the skip hint
+- N1 absolute link inside build keeps its refusal and adds the skip hint
+- N1 absolute link inside out keeps its refusal and adds the skip hint
+- N1 absolute link inside coverage keeps its refusal and adds the skip hint
+- N1 absolute link inside .next keeps its refusal and adds the skip hint
+- N1 absolute link outside a skippable folder has the exact old refusal
+- N1 a root link merely named node_modules has no inside-folder hint
+- N1 relative link with a lexical escape inside node_modules gets the same hint
+- N1 a physically escaping link inside node_modules gets the hint
+- N1 a nested skippable folder is recognized by its ancestor segment
+- upload refuses a files directory or generated file redirected outside the run
+
+The other 23 skips already existed in the Windows baseline (process/group, Docker-stub/platform or filename limitations); they are unchanged.
+
+### Protected bytes
+
+| Original approved file | SHA-256 before and after |
+| --- | --- |
+| docs/workflow/Break-it Skill - Workflow.pdf | cbef3ea650744dbc26097316e781ac1e66ba0a5d00448ac1bd6a16719a1b1c12 |
+| docs/workflow/break-it.json | c6400d6ca24ddecc3f3c8929b2b8c811570dfde9c65d3ab02b073e22b65a20e7 |
+| docs/Break-it Skill - Example.pdf | f00fa65b0b0903eee9f8b7bc9c1b5e0ad1f3da3940447d0944e615592f4a366d |
+| docs/example_page.py | dba75bde1c81fdb6b1f05fc3b4c5ae1cbc3cf786a3a56509e130cf0bb6440df7 |
+
+These hashes describe the delivered main checkout. LF conversion happened only in the disposable verification export.
+
+### Authored files changed
+
+| Path | Reason |
+| --- | --- |
+| CHANGELOG.md | Dated 0.9.0 entry for the four Windows corrections. |
+| README.md | Current version and Windows test status. |
+| SKILL.md | Current version, plain body-file instructions, limits and caller-owned file lifecycle. |
+| TEST-EVIDENCE.md | Neutral historical Node path and this Windows evidence/handoff. |
+| package.json | Minor version 0.9.0; every other package field unchanged. |
+| references/report-format.md | Current report version 0.9.0. |
+| scripts/break-it.mjs | Usage text includes every new body-file option. |
+| scripts/lib/request-body.mjs | NEW: shared bounded UTF-8 reader and exclusive body-option check. |
+| scripts/lib/send.mjs | Parse body-file option and load it before the existing guarded transport. |
+| scripts/lib/network.mjs | Parse/load file body before raw request or health probes; preserve kind restrictions. |
+| scripts/lib/load.mjs | Parse/load body once before burst preflight and reuse it for burst/probe. |
+| scripts/lib/sessions.mjs | Parse/load login body once and retain existing JSON/count/field checks. |
+| tests/helpers.mjs | Small cross-platform helper writes bodies to an isolated file with a spaced path. |
+| tests/json-file.test.mjs | NEW: 12 CLI regressions for four body commands, boundaries, file failures, reuse and upload guards. |
+| tests/symlinks.mjs | NEW: cached per-worker capability probe; only symlink EPERM becomes a skip. |
+| tests/symlinks.test.mjs | NEW: six cache/refusal/unexpected-error tests with injected filesystem outcomes. |
+| tests/diagnostic-labels.test.mjs | Gate its existing symbolic-link test; existing Windows filename skip remains. |
+| tests/files-docs.test.mjs | Keep current-version assertions consistent with 0.9.0. |
+| tests/files.test.mjs | Gate mixed link test and retain separate hardlink coverage on Windows. |
+| tests/leaks.test.mjs | Gate its two existing symbolic-link fixtures. |
+| tests/links.test.mjs | Gate its 14 existing symbolic-link cases. |
+| tests/load.test.mjs | Oversized CLI body uses a file; direct library oversized-body check remains. |
+| tests/login-masking-edge.test.mjs | Gate mixed link test and retain separate hardlink fingerprint checks. |
+| tests/login-send.test.mjs | Gate mixed link test and retain bad-id/hardlink jar checks. |
+| tests/net.test.mjs | Gate one symbolic-link fixture; large CLI bodies use files. |
+| tests/parts-process.test.mjs | Gate two symbolic-link fixtures on otherwise eligible process platforms. |
+| tests/receipts.test.mjs | Gate two symbolic-link cases; the Windows junction case still runs. |
+| tests/safety.test.mjs | Gate one symbolic-link case; the Windows junction case still runs. |
+| tests/send.test.mjs | Oversized and exact-64-KiB CLI bodies use files; small inline cases remain. |
+| tests/shop-network-fix1.test.mjs | One optional CR in the assertion fixes both parameterized documentation cases. |
+| tests/skip-hints.test.mjs | Gate its 12 existing symbolic-link cases. |
+| tests/upload.test.mjs | Gate one existing redirected symbolic-link fixture. |
+
+### Integrity commands, artifacts and limits
+
+Additional checks: `git diff --check` (empty), `git diff --name-only -- docs` (empty), SHA-256 comparisons above, package comparison excluding only the version, and equality of baseline EPERM/symlink names with final skip names.
+The fixed-string path audit used this PowerShell command (the string is assembled to keep the evidence itself out of the result):
+
+```powershell
+$pathPattern = '/' + 'Users' + '/'
+rg --hidden --no-ignore --fixed-strings $pathPattern .
+```
+
+Generated review artifacts: `.windows-fix-evidence/*.log` only. The baseline sandbox log, unrestricted baseline log, focused log, old-code negative proof, two final suite logs, final instruction/version check and integrity summary are retained.
+Disposable `temp-baseline`, `temp-windows`, `temp-lf` and `lf-checkout` were removed after their checks; only generated test data/exported source was deleted, never original project source. They can be recreated from the commands above and the base commit.
+No file outside this repository was written by the work. No dependencies were installed. No commit, tag, push, publish or remote operation occurred. EXTERNAL SIDE EFFECTS: NONE (synthetic loopback traffic only).
+DEVIATIONS: the sandbox path-resolution failure required running the runtime checks outside that restriction; both baseline attempts are disclosed. No functional scope deviation.
+NOT VERIFIED: real ACL-denied input (EACCES is fault-injected), execution of the skipped symbolic-link bodies on a symlink-capable OS, and a fresh Node 18/macOS run. These are verification limits, not claimed passes. No new unresolved implementation defect was found during builder checks.
+Adversarial review: challenge preflight ordering, exact multibyte/BOM byte preservation, conflicts and body-kind restrictions, bounded file reads, repeated-body reuse, and which probe errors can become skips. An input concurrently rewritten while being read is not a transactional snapshot; only the bounded bytes read before traffic are used.
+Rollback reference: existing base commit d06643083d2f30784bb115829397d214d60c6b8f; no destructive reset or restoration was run. COMMIT: NONE - NOT PERMITTED. The delivered working tree is uncommitted and can change; use the final handoff fingerprint before review.
+The handoff fingerprints the complete Git diff plus all non-ignored new files. Recompute from this checkout before review (ignored review logs are intentionally outside the fingerprint):
+
+```js
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+const hash = createHash('sha256');
+hash.update(execFileSync('git', ['diff', '--binary', '--no-ext-diff', '--no-color']));
+const added = execFileSync('git', ['ls-files', '--others', '--exclude-standard', '-z']).toString('utf8').split('\0').filter(Boolean).sort();
+for (const file of added) { hash.update('\0' + file + '\0'); hash.update(readFileSync(file)); }
+console.log(hash.digest('hex'));
+```
+
+Next gate: WAITING FOR INDEPENDENT REVIEW by Claude, then owner acceptance.

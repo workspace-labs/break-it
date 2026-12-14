@@ -3,21 +3,25 @@ import { runPath } from './runs.mjs';
 import { validateRequest, resolveLogin, sendRequest, sendBadConnection } from './send.mjs';
 import { withUploadBody } from './upload.mjs';
 import { safeLabel } from './leaks.mjs';
+import { readRequestBody, validateBodyOptions } from './request-body.mjs';
 
 const kinds = ['cut', 'slow', 'leave', 'short', 'garbage', 'bad-header', 'huge-header', 'two-lengths'];
-const keys = ['probe', 'json', 'file', 'token', 'jar', 'seconds'];
+const flagNames = ['probe', 'json', 'json-file', 'file', 'token', 'jar', 'seconds'];
+const keys = flagNames.map(name => name === 'json-file' ? 'jsonFile' : name);
 
 export function netOptions(args) {
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
-    const key = typeof args[i] === 'string' ? args[i].slice(2) : '';
-    if (!args[i]?.startsWith('--') || !keys.includes(key) || i + 1 >= args.length || Object.hasOwn(options, key)) {
-      throw new Error('Refused: net accepts one each of --probe, --json or --file, --token, --jar and --seconds.');
+    const flagName = typeof args[i] === 'string' ? args[i].slice(2) : '';
+    const key = flagName === 'json-file' ? 'jsonFile' : flagName;
+    if (!args[i]?.startsWith('--') || !flagNames.includes(flagName) || i + 1 >= args.length || Object.hasOwn(options, key)) {
+      throw new Error('Refused: net accepts one each of --probe, --json or --json-file or --file, --token, --jar and --seconds.');
     }
     const value = args[i + 1];
     if (key === 'seconds' && !/^\d+$/.test(value)) throw new Error('Refused: --seconds must be an integer from 1 to 30.');
     options[key] = key === 'seconds' ? Number(value) : value;
   }
+  validateBodyOptions(options);
   return options;
 }
 
@@ -26,6 +30,7 @@ export async function runNet(id, kind, method, input, options = {}) {
   await runPath(id);
   if (!kinds.includes(kind)) throw new Error('Refused: unknown net kind. Use ' + kinds.join(', ') + '.');
   if (Object.keys(options).some(key => !keys.includes(key))) throw new Error('Refused: unknown net option.');
+  options = await readRequestBody(options);
   const url = validateRequest(method, input, options);
   if (url.protocol !== 'http:') throw new Error('Refused: net supports http://localhost only');
   if (!options.probe) throw new Error('Refused: net requires --probe <URL> for a GET health check.');
@@ -37,13 +42,13 @@ export async function runNet(id, kind, method, input, options = {}) {
     throw new Error('Refused: --seconds must be an integer from 1 to 30, only for slow and short.');
   }
   if (options.file !== undefined && (kind !== 'cut' || options.json !== undefined)) {
-    throw new Error('Refused: --file is only for cut, and cannot be combined with --json.');
+    throw new Error('Refused: --file is only for cut, and cannot be combined with --json or --json-file.');
   }
   if (kinds.indexOf(kind) >= 4 && (options.json !== undefined || options.file !== undefined)) {
-    throw new Error('Refused: broken request kinds accept neither --json nor --file.');
+    throw new Error('Refused: broken request kinds accept no --json, --json-file or --file body.');
   }
   if (kind === 'short' && (options.json === undefined || Buffer.byteLength(options.json) <= 10)) {
-    throw new Error('Refused: short requires a --json body of more than 10 bytes.');
+    throw new Error('Refused: short requires a --json or --json-file body of more than 10 bytes.');
   }
   // Jar/refusal checks are preflight, not a failed-connection measurement.
   await resolveLogin(method, input, { token: options.token, jar: options.jar });

@@ -23,6 +23,11 @@ export async function project(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+export async function jsonFile(t, body) {
+  const file = path.join(await project(t), 'request body.json');
+  await writeFile(file, body);
+  return file;
+}
 export function newRun(t, dir, ...options) {
   const result = cli('copy', dir, ...options);
   if (result.status !== 0) throw new Error(result.stderr);

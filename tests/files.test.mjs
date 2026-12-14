@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir, lstat, writeFile, symlink, link, mkdir, access } from 'node:fs/promises';
@@ -151,6 +152,7 @@ test('generated-file access refuses traversal, missing and manually replaced con
 });
 
 test('make and generated-file access refuse symbolic and hard links without touching targets', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   const run = newRun(t, source);
   const files = path.join(run.dir, 'files');
@@ -168,6 +170,18 @@ test('make and generated-file access refuse symbolic and hard links without touc
   await assert.rejects(makeFile(run2.id, 'empty'), /link|folder/i);
   await assert.rejects(openMadeFile(run2.id, 'hello.txt'), /link|folder/i);
   assert.deepEqual(await readdir(source), ['hello.txt']);
+});
+
+test('make and generated-file access still refuse hardlinks when symlinks are unavailable', async t => {
+  const source = await project(t);
+  const run = newRun(t, source);
+  const files = path.join(run.dir, 'files');
+  await mkdir(files);
+  const target = path.join(source, 'hello.txt');
+  await link(target, path.join(files, 'empty.png'));
+  await assert.rejects(makeFile(run.id, 'empty'));
+  await assert.rejects(openMadeFile(run.id, 'empty.png'), /link|regular/i);
+  assert.equal(await readFile(target, 'utf8'), 'original');
 });
 
 test('make never overwrites an existing file; cleanup removes generated files with the run', async t => {

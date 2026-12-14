@@ -3,7 +3,7 @@ name: break-it
 description: "Use when an independent reviewer asks to break, attack, or stress-test their own project before release, on a throwaway localhost copy. Tests bad input, access control, bad file uploads, resilience under bounded load, bad network connections, login and sessions, backend, database and Docker failures, stale data, keys sent to the browser, weak settings, and leaks in files, history, replies and logs. Reports holes. Never for the builder testing their own delivery, live sites, other people's systems, code fixes or performance benchmarking."
 ---
 
-# Break-it 0.8.0
+# Break-it 0.9.0
 
 Find holes in the owner's own project before release. Only the independent reviewer
 (scanner) uses this skill. It reports evidence in plain words; it never fixes code.
@@ -87,6 +87,21 @@ the app's working folder separately. Do not install tools or dependencies.
    ```text
    node scripts/break-it.mjs send POST http://localhost:4000/login --json '{"user":"A","password":"invented"}' --jar <run-id>
    node scripts/break-it.mjs send GET http://localhost:4000/orders/6 --jar <run-id>
+   ```
+
+   For a body saved in a file, use `--json-file <path>` instead of `--json`.
+   This works with `send`, `net`, `load` and `sessions`, and avoids Windows'
+   command-line length limit. The file must be readable UTF-8 text of at most
+   64 KiB (65,536 bytes, including any JSON envelope). Quote paths with spaces.
+   Never give both options. Missing, unreadable or oversized files are refused
+   before any request or health probe. `send`, `net` and `load` send the text
+   as written, even broken JSON; `sessions` still requires valid login JSON.
+   The file is read once; `load` and `sessions` reuse that body for the run.
+   Use only synthetic test data in the body file and remove it when done;
+   cleanup deletes the run, not a body file you placed elsewhere.
+
+   ```text
+   node scripts/break-it.mjs send POST http://localhost:4000/items --json-file "request body.json"
    ```
 
    Use `--token` only for a fixed test key the owner gives you. Otherwise use
@@ -233,7 +248,8 @@ the app's working folder separately. Do not install tools or dependencies.
    `slow` drips request line/headers one byte per 500 ms; `leave` sends the
    complete request and closes without reading; `short` requires more than
    10 JSON bytes and sends exactly 10 before going silent. The four F05 shapes
-   take neither body option. JSON is capped at 64 KiB; only `cut` accepts a bare
+   take no body option. `--json` and `--json-file` are capped at 64 KiB and
+   cannot be combined with each other or `--file`; only `cut` accepts a bare
    made `--file` using upload's multipart builder and 51 MiB cap. `--jar` sends
    matching cookies/bearer read-only; `--token` uses the owner's fixed test key.
    Only `slow`/`short` accept `--seconds` (1–30, default

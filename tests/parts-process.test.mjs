@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -64,6 +65,7 @@ async function fixture(t, app = 'setInterval(() => {}, 1000);\n') {
 }
 
 test('part start refuses outside and linked directories, invalid names, and system programs', posix, async t => {
+  if (!await requireTestSymlinks(t)) return;
   const { run } = await fixture(t);
   await run(async context => {
     await symlink('inside', path.join(context.copy, 'link'));
@@ -221,6 +223,7 @@ test('two failed starts and two crashes can recover in one run, even at six part
 });
 
 test('restart of a stopped part rechecks its recorded directory and program', posix, async t => {
+  if (!await requireTestSymlinks(t)) return;
   const { id, run } = await fixture(t);
   const outside = await project(t);
   const folder = await run(async context => {

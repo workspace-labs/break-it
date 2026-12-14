@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { setMaxListeners } from 'node:events';
 import { sendRequest, resolveLogin } from './send.mjs';
+import { readRequestBody, validateBodyOptions } from './request-body.mjs';
 
 const limits = { requests: 2000, concurrency: 50, duration: 30 };
 const defaults = { requests: 200, concurrency: 10, duration: 30 };
@@ -13,10 +14,11 @@ function boundedOptions(input) {
     }
   }
   for (const name of Object.keys(input)) {
-    if (!(Object.hasOwn(limits, name) || name === 'json' || name === 'token' || name === 'jar')) {
-      throw new Error('Refused: load accepts only --requests, --concurrency, --duration, --json, --token and --jar.');
+    if (!(Object.hasOwn(limits, name) || name === 'json' || name === 'jsonFile' || name === 'token' || name === 'jar')) {
+      throw new Error('Refused: load accepts only --requests, --concurrency, --duration, --json or --json-file, --token and --jar.');
     }
   }
+  validateBodyOptions(options);
   return options;
 }
 
@@ -24,10 +26,11 @@ export function loadOptions(args) {
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
-    const name = typeof flag === 'string' && flag.startsWith('--') ? flag.slice(2) : '';
-    if (!(Object.hasOwn(limits, name) || name === 'json' || name === 'token' || name === 'jar') ||
+    const flagName = typeof flag === 'string' && flag.startsWith('--') ? flag.slice(2) : '';
+    const name = flagName === 'json-file' ? 'jsonFile' : flagName;
+    if (!(Object.hasOwn(limits, flagName) || ['json', 'json-file', 'token', 'jar'].includes(flagName)) ||
         i + 1 >= args.length || Object.hasOwn(options, name)) {
-      throw new Error('Refused: load accepts one each of --requests, --concurrency, --duration, --json, --token and --jar.');
+      throw new Error('Refused: load accepts one each of --requests, --concurrency, --duration, --json or --json-file, --token and --jar.');
     }
     const value = args[i + 1];
     if (Object.hasOwn(limits, name)) {
@@ -43,7 +46,7 @@ export function loadOptions(args) {
 // N counts the burst only. The one recovery probe is separate, with send's
 // five-second deadline. All request validation stays at the send boundary.
 export async function runLoad(method, input, inputOptions = {}) {
-  const options = boundedOptions(inputOptions);
+  const options = await readRequestBody(boundedOptions(inputOptions));
   try { await resolveLogin(method, input, options); }
   catch (error) {
     throw new Error(error.message.startsWith('Refused:') ? error.message : `Refused: ${error.message}`);

@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, symlink, lstat } from 'node:fs/promises';
@@ -45,6 +46,7 @@ test('seal diagnostics mask credentials in filenames without changing fingerprin
 test('copy refusal escapes symbolic link labels and masks credentials', {
   skip: process.platform === 'win32' ? 'Windows filenames cannot contain these control characters' : false,
 }, async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   const credential = 'local-fixture-link-0123456789';
   const name = `alias\n\x1b[2J api_key=${credential}`;

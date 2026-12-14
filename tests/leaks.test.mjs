@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, symlink, rename } from 'node:fs/promises';
@@ -113,6 +114,7 @@ test('C01 scan accepts a file exactly one MiB and does not scan original-source 
 });
 
 test('C01 scan never follows a copy symlink to an outside file', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const p = await project(t);
   const outside = await project(t);
   const value = secret('outside-link');
@@ -125,6 +127,7 @@ test('C01 scan never follows a copy symlink to an outside file', async t => {
 });
 
 test('C01 scan refuses a redirected copy root', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const p = await project(t);
   const outside = await project(t);
   const value = secret('outside-root');

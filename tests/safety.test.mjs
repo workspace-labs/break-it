@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { homedir } from 'node:os';
@@ -48,6 +49,7 @@ for (const kind of ['edit', 'add', 'delete']) {
   });
 }
 test('W2 refuses absolute links instead of giving the copy access to the real project', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const p = await project(t);
   await symlink(path.join(p, 'hello.txt'), path.join(p, 'alias'), 'file');
   const result = cli('copy', p);

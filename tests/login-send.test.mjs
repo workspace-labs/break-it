@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -53,6 +54,7 @@ test('jar keeps cookies only inside its sealed run and sends them only to the ex
 });
 
 test('jar refuses bad run ids and redirected jar files before requests', async t => {
+  if (!await requireTestSymlinks(t)) return;
   let hits = 0;
   const url = await server(t, (req, res) => { hits++; res.end('ok'); });
   await assert.rejects(sendRequest('GET', url, { jar: '../escape' }), /run id/);
@@ -66,6 +68,20 @@ test('jar refuses bad run ids and redirected jar files before requests', async t
     await assert.rejects(sendRequest('GET', url, { jar: run.id }), /jar.*(?:regular|link)|cookie jar/i);
     assert.equal(await readFile(target, 'utf8'), '{}');
   }
+  assert.equal(hits, 0);
+});
+
+test('jar still refuses bad run ids and hardlinked files when symlinks are unavailable', async t => {
+  let hits = 0;
+  const url = await server(t, (req, res) => { hits++; res.end('ok'); });
+  await assert.rejects(sendRequest('GET', url, { jar: '../escape' }), /run id/);
+  const dir = await project(t);
+  const run = newRun(t, dir);
+  const target = path.join(dir, 'target.json');
+  await writeFile(target, '{}');
+  await link(target, path.join(run.dir, 'jar.json'));
+  await assert.rejects(sendRequest('GET', url, { jar: run.id }), /jar.*(?:regular|link)|cookie jar/i);
+  assert.equal(await readFile(target, 'utf8'), '{}');
   assert.equal(hits, 0);
 });
 

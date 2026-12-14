@@ -1,3 +1,4 @@
+import { requireTestSymlinks } from './symlinks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, symlink, lstat } from 'node:fs/promises';
@@ -6,6 +7,7 @@ import { cli, project, newRun } from './helpers.mjs';
 
 for (const folder of ['node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.next']) {
   test(`N1 absolute link inside ${folder} keeps its refusal and adds the skip hint`, async t => {
+    if (!await requireTestSymlinks(t)) return;
     const source = await project(t);
     await mkdir(path.join(source, folder));
     const relative = path.join(folder, 'absolute-link');
@@ -19,6 +21,7 @@ for (const folder of ['node_modules', '.git', 'dist', 'build', 'out', 'coverage'
 }
 
 test('N1 absolute link outside a skippable folder has the exact old refusal', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   await symlink(path.join(source, 'hello.txt'), path.join(source, 'absolute-link'), 'file');
   const result = cli('copy', source);
@@ -28,6 +31,7 @@ test('N1 absolute link outside a skippable folder has the exact old refusal', as
 });
 
 test('N1 a root link merely named node_modules has no inside-folder hint', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   await symlink(path.join(source, 'hello.txt'), path.join(source, 'node_modules'), 'file');
   const result = cli('copy', source);
@@ -36,6 +40,7 @@ test('N1 a root link merely named node_modules has no inside-folder hint', async
 });
 
 test('N1 relative link with a lexical escape inside node_modules gets the same hint', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   const outside = await project(t);
   const folder = path.join(source, 'node_modules');
@@ -47,6 +52,7 @@ test('N1 relative link with a lexical escape inside node_modules gets the same h
 });
 
 test('N1 a physically escaping link inside node_modules gets the hint', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   const outside = await project(t);
   await mkdir(path.join(source, 'node_modules'));
@@ -58,6 +64,7 @@ test('N1 a physically escaping link inside node_modules gets the hint', async t 
 });
 
 test('N1 a nested skippable folder is recognized by its ancestor segment', async t => {
+  if (!await requireTestSymlinks(t)) return;
   const source = await project(t);
   const folder = path.join(source, 'packages', 'app', 'build');
   await mkdir(folder, { recursive: true });

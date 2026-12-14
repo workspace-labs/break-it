@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.0] - 2026-12-14
+
+- Add --json-file to send, net, load and sessions for UTF-8 request bodies up
+  to 64 KiB, including on Windows. Refuse mixed body options and unreadable or
+  oversized files before any request; keep upload's generated-file guard.
+- Probe test symlink support once per worker and skip only when creation is
+  refused. Keep other errors failing, tolerate CRLF in the shop command tests
+  and remove a personal home-folder path from historical test evidence.
+
 ## [0.8.0] - 2026-12-13
 
 - Fix round 2 — mask declared values of eight or more characters even inside
